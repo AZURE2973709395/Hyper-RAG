@@ -28,7 +28,7 @@ services:
 
   # Nginx反向代理
   nginx:
-    image: nginx:alpine
+    image: nginx:lastest
     container_name: hyperrag-nginx
     depends_on:
       - frontend
