@@ -1,4 +1,4 @@
-import { MenuDataItem } from '@ant-design/pro-components'
+import type { MenuDataItem } from '@ant-design/pro-components'
 import { createBrowserRouter, RouteObject, createHashRouter } from 'react-router-dom'
 import { routers } from './routers'
 

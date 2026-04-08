@@ -1,4 +1,4 @@
-import { ProSettings } from '@ant-design/pro-components'
+import type { ProSettings } from '@ant-design/pro-components'
 
 /** prolayput 设置 */
 const Settings: ProSettings | undefined = {

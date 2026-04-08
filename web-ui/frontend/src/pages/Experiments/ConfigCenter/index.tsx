@@ -3,6 +3,7 @@ import {
   Alert,
   Button,
   Card,
+  Empty,
   Form,
   Input,
   InputNumber,
@@ -17,6 +18,8 @@ import {
   Typography,
   message
 } from 'antd'
+import { JsonView, collapseAllNested, defaultStyles } from 'react-json-view-lite'
+import 'react-json-view-lite/dist/index.css'
 import {
   ConfigCenterDefaults,
   EmbeddingProfile,
@@ -37,7 +40,15 @@ type ModalState = {
   record?: LLMProfile | EmbeddingProfile | PromptProfile | null
 }
 
+type PromptTestState = {
+  open: boolean
+  record: PromptProfile | null
+  result: Record<string, unknown> | null
+}
+
 const PROMPT_BINDING_FIELDS = [
+  { key: 'hyperrag_insert', label: '文件嵌入默认 Prompt', family: 'hyperrag_insert' },
+  { key: 'hyperrag_query', label: '检索问答默认 Prompt', family: 'hyperrag_query' },
   { key: '04_knowledge_build', label: '知识库构建 Prompt', family: 'hyperrag_insert' },
   { key: '05_question_generation', label: '问题生成 Prompt', family: 'experiment_question_generation' },
   { key: '06_answer_generation', label: '回答生成 Prompt', family: 'hyperrag_query' },
@@ -46,9 +57,72 @@ const PROMPT_BINDING_FIELDS = [
   { key: 'chat_llm_system', label: 'LLM 对话默认 Prompt', family: 'chat_llm_system' }
 ]
 
+const hasRenderableConfigValue = (value: unknown): boolean => {
+  if (value === null || value === undefined) {
+    return false
+  }
+  if (typeof value === 'string') {
+    return value.trim().length > 0
+  }
+  if (Array.isArray(value)) {
+    return value.length > 0
+  }
+  if (typeof value === 'object') {
+    return Object.keys(value as Record<string, unknown>).length > 0
+  }
+  return true
+}
+
+const normalizeJsonData = (data: unknown): Record<string, unknown> => {
+  if (Array.isArray(data)) {
+    return { items: data }
+  }
+  if (data && typeof data === 'object') {
+    return data as Record<string, unknown>
+  }
+  return { value: data }
+}
+
+type JsonViewerBlockProps = {
+  data?: unknown
+  emptyText?: string
+  maxHeight?: number
+}
+
+const JsonViewerBlock: React.FC<JsonViewerBlockProps> = ({
+  data,
+  emptyText = '暂无 JSON 数据',
+  maxHeight = 360,
+}) => {
+  if (!hasRenderableConfigValue(data)) {
+    return <Empty description={emptyText} image={Empty.PRESENTED_IMAGE_SIMPLE} />
+  }
+
+  return (
+    <div
+      style={{
+        border: '1px solid #e5e7eb',
+        borderRadius: 12,
+        background: '#fbfcfe',
+        padding: 12,
+        maxHeight,
+        overflow: 'auto',
+      }}
+    >
+      <JsonView
+        data={normalizeJsonData(data)}
+        shouldExpandNode={collapseAllNested}
+        style={defaultStyles}
+        clickToExpandNode
+      />
+    </div>
+  )
+}
+
 const ConfigCenterPage: React.FC = () => {
   const [defaultsForm] = Form.useForm()
   const [modalForm] = Form.useForm()
+  const [promptTestForm] = Form.useForm()
   const [loading, setLoading] = useState(true)
   const [savingDefaults, setSavingDefaults] = useState(false)
   const [modalState, setModalState] = useState<ModalState>({
@@ -58,11 +132,17 @@ const ConfigCenterPage: React.FC = () => {
     record: null
   })
   const [savingModal, setSavingModal] = useState(false)
+  const [testingPrompt, setTestingPrompt] = useState(false)
   const [activeTab, setActiveTab] = useState<ConfigKind>('llm')
   const [llmProfiles, setLlmProfiles] = useState<LLMProfile[]>([])
   const [embeddingProfiles, setEmbeddingProfiles] = useState<EmbeddingProfile[]>([])
   const [promptProfiles, setPromptProfiles] = useState<PromptProfile[]>([])
   const [defaults, setDefaults] = useState<ConfigCenterDefaults | null>(null)
+  const [promptTestState, setPromptTestState] = useState<PromptTestState>({
+    open: false,
+    record: null,
+    result: null
+  })
 
   const loadData = async () => {
     setLoading(true)
@@ -174,6 +254,64 @@ const ConfigCenterPage: React.FC = () => {
       await loadData()
     } catch (error: any) {
       message.error(`删除失败: ${error.message}`)
+    }
+  }
+
+  const openPromptTestModal = (record: PromptProfile) => {
+    const defaultVariables = (record.variables || []).reduce<Record<string, unknown>>((acc, item) => {
+      acc[item.name] = item.default ?? ''
+      return acc
+    }, {})
+    promptTestForm.setFieldsValue({
+      prompt_key: record.profile_type === 'bundle' ? record.target_keys?.[0] || undefined : undefined,
+      variables_text: JSON.stringify(defaultVariables, null, 2)
+    })
+    setPromptTestState({
+      open: true,
+      record,
+      result: null
+    })
+  }
+
+  const closePromptTestModal = () => {
+    setPromptTestState({
+      open: false,
+      record: null,
+      result: null
+    })
+    promptTestForm.resetFields()
+  }
+
+  const handleTestPrompt = async () => {
+    if (!promptTestState.record) {
+      return
+    }
+    try {
+      const values = await promptTestForm.validateFields()
+      let variables = {}
+      try {
+        variables = values.variables_text ? JSON.parse(values.variables_text) : {}
+      } catch (error) {
+        message.error('变量 JSON 解析失败，请检查格式')
+        return
+      }
+      setTestingPrompt(true)
+      const result = await experimentApi.testPromptProfile(promptTestState.record.prompt_profile_id, {
+        variables,
+        prompt_key: values.prompt_key || undefined
+      })
+      setPromptTestState(prev => ({
+        ...prev,
+        result: result.data
+      }))
+      message.success('Prompt 试跑完成')
+    } catch (error: any) {
+      if (error?.errorFields) {
+        return
+      }
+      message.error(`Prompt 试跑失败: ${error.message}`)
+    } finally {
+      setTestingPrompt(false)
     }
   }
 
@@ -461,6 +599,9 @@ const ConfigCenterPage: React.FC = () => {
                           <Button type="link" onClick={() => openEditModal('prompt', record)}>
                             编辑
                           </Button>
+                          <Button type="link" onClick={() => openPromptTestModal(record)}>
+                            试跑
+                          </Button>
                           <Popconfirm
                             title="确认删除这个 Prompt 配置？"
                             onConfirm={() => handleDelete('prompt', record.prompt_profile_id)}
@@ -480,15 +621,22 @@ const ConfigCenterPage: React.FC = () => {
                         <Paragraph style={{ marginBottom: 0 }}>
                           {record.description || '暂无描述'}
                         </Paragraph>
-                        {record.profile_type === 'single_template' ? (
-                          <pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>
-                            {record.template || ''}
-                          </pre>
-                        ) : (
-                          <pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>
-                            {JSON.stringify(record.template_map || {}, null, 2)}
-                          </pre>
-                        )}
+                        {record.profile_type === 'single_template'
+                          ? (
+                            <div
+                              style={{
+                                border: '1px solid #e5e7eb',
+                                borderRadius: 12,
+                                background: '#fbfcfe',
+                                padding: 12,
+                                whiteSpace: 'pre-wrap'
+                              }}
+                            >
+                              {record.template || ''}
+                            </div>
+                            )
+                          : <JsonViewerBlock data={record.template_map} emptyText="暂无模板映射" />}
+                        <JsonViewerBlock data={record.variables} emptyText="未识别到变量" maxHeight={220} />
                       </Space>
                     )
                   }}
@@ -618,6 +766,49 @@ const ConfigCenterPage: React.FC = () => {
             </>
           ) : null}
         </Form>
+      </Modal>
+
+      <Modal
+        open={promptTestState.open}
+        onCancel={closePromptTestModal}
+        onOk={handleTestPrompt}
+        okText="开始试跑"
+        confirmLoading={testingPrompt}
+        width={860}
+        destroyOnClose
+        title={`Prompt 试跑${promptTestState.record ? ` · ${promptTestState.record.name}` : ''}`}
+      >
+        <Space direction="vertical" size={16} style={{ width: '100%' }}>
+          <Alert
+            showIcon
+            type="info"
+            message="这里调用的是后端 Prompt 测试接口，不会触发真实实验运行。"
+          />
+          <Form form={promptTestForm} layout="vertical">
+            {promptTestState.record?.profile_type === 'bundle' ? (
+              <Form.Item label="Prompt Key" name="prompt_key">
+                <Select
+                  allowClear
+                  options={(promptTestState.record?.target_keys || []).map(item => ({
+                    label: item,
+                    value: item
+                  }))}
+                  placeholder="可选，指定 bundle 内某个 key"
+                />
+              </Form.Item>
+            ) : null}
+            <Form.Item
+              label="变量 JSON"
+              name="variables_text"
+              rules={[{ required: true, message: '请输入变量 JSON' }]}
+            >
+              <TextArea rows={10} placeholder={'{\n  "context": "示例上下文"\n}'} />
+            </Form.Item>
+          </Form>
+          <Card size="small" title="试跑结果">
+            <JsonViewerBlock data={promptTestState.result} emptyText="尚未执行试跑" maxHeight={320} />
+          </Card>
+        </Space>
       </Modal>
     </Space>
   )

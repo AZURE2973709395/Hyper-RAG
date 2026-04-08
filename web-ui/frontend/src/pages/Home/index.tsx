@@ -1001,6 +1001,15 @@ return
                             </div>
 
                             <div className="mt-4 flex flex-wrap items-center gap-3 text-xs text-gray-600">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        window.location.hash = '#/Experiments/config-center'
+                                    }}
+                                    className="rounded-full bg-blue-50 px-3 py-1 font-medium text-blue-700 transition hover:bg-blue-100"
+                                >
+                                    打开配置中心
+                                </button>
                                 <span
                                     className={`rounded-full px-3 py-1 font-medium ${
                                         isEmbeddingCompatibleForMode(queryMode)

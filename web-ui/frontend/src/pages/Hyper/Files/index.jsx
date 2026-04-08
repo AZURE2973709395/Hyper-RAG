@@ -871,6 +871,15 @@ return '0 Bytes';
             </div>
 
             <div className="mt-4 flex flex-wrap gap-3 text-xs text-gray-600">
+              <button
+                type="button"
+                onClick={() => {
+                  window.location.hash = '#/Experiments/config-center';
+                }}
+                className="px-3 py-1 rounded-full font-medium bg-blue-50 text-blue-700 hover:bg-blue-100 transition"
+              >
+                打开配置中心
+              </button>
               <span
                 className={`px-3 py-1 rounded-full font-medium ${
                   isCurrentEmbeddingCompatible()
