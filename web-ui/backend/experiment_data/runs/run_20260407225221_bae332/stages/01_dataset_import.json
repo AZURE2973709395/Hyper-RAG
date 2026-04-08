@@ -1,0 +1,21 @@
+{
+  "stage_id": "01_dataset_import",
+  "stage_name": "数据集导入",
+  "mapped_step": "dataset_import",
+  "batchable": false,
+  "mode": "auto",
+  "status": "FAILED",
+  "progress": 0,
+  "batch_total": 0,
+  "batch_done": 0,
+  "allow_resume": false,
+  "allow_rerun": false,
+  "artifact_ids": [],
+  "metrics": {},
+  "started_at": "2026-04-07T23:39:34.994375+08:00",
+  "ended_at": "2026-04-07T23:39:34.997320+08:00",
+  "duration_ms": 2,
+  "error_message": "Dataset has no uploaded files",
+  "failed_items": [],
+  "checkpoint_path": null
+}

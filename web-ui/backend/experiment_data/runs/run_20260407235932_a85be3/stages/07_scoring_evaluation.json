@@ -1,0 +1,35 @@
+{
+  "stage_id": "07_scoring_evaluation",
+  "stage_name": "评分评估",
+  "mapped_step": "eval_scoring",
+  "batchable": true,
+  "mode": "manual",
+  "status": "SUCCESS",
+  "progress": 100,
+  "batch_total": 4,
+  "batch_done": 4,
+  "allow_resume": false,
+  "allow_rerun": false,
+  "artifact_ids": [
+    "07_scoring_hyper.json",
+    "07_scoring_naive.json",
+    "07_scoring_batches.json",
+    "07_scoring_summary.json"
+  ],
+  "metrics": {
+    "eval_batch_size": 5,
+    "task_count": 20,
+    "mode_count": 2,
+    "missing_response_count": 0,
+    "scored_count": 20,
+    "failed_count": 0,
+    "best_mode": "hyper",
+    "ranked_mode_count": 2
+  },
+  "started_at": "2026-04-08T01:44:32.778736+08:00",
+  "ended_at": "2026-04-08T12:29:12.744273+08:00",
+  "duration_ms": 38679965,
+  "error_message": null,
+  "failed_items": [],
+  "checkpoint_path": "/Users/azure/PycharmProjects/Hyper-RAG/web-ui/backend/experiment_data/runs/run_20260407235932_a85be3/artifacts/07_scoring_batches.json"
+}

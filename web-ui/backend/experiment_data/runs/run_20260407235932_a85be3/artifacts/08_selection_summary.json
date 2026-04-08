@@ -1,0 +1,34 @@
+{
+  "generated_at": "2026-04-08T12:46:42.647552+08:00",
+  "comparison_pair_count": 1,
+  "winner_matrix": {
+    "hyper": {
+      "naive": {
+        "wins": 10,
+        "losses": 0,
+        "ties": 0,
+        "comparison_count": 10
+      }
+    },
+    "naive": {
+      "hyper": {
+        "wins": 0,
+        "losses": 10,
+        "ties": 0,
+        "comparison_count": 10
+      }
+    }
+  },
+  "pairs": [
+    {
+      "mode_a": "hyper",
+      "mode_b": "naive",
+      "comparison_count": 10,
+      "winner_counts": {
+        "hyper": 10,
+        "naive": 0,
+        "tie": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "metadata": {
+    "version": "1.0.0",
+    "last_updated": "2026-04-08T16:26:15.117863+08:00"
+  },
+  "items": {
+    "llm_default_builtin": {
+      "llm_profile_id": "llm_default_builtin",
+      "name": "默认 LLM (qwen-flash)",
+      "description": "从 settings.json 生成的默认 LLM 配置",
+      "provider": "openai",
+      "model_name": "qwen-flash",
+      "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "api_key_mode": "inherit_settings",
+      "api_key": "",
+      "max_tokens": 2000,
+      "temperature": 0.7,
+      "tags": [],
+      "is_builtin": true,
+      "readonly": false,
+      "version": "1.0.0",
+      "created_at": null,
+      "updated_at": null
+    }
+  }
+}

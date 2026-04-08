@@ -1,0 +1,159 @@
+{
+  "run_id": "run_20260407235932_a85be3",
+  "dataset_id": "dataset_test_20260407233901_189106",
+  "dataset_name": "test",
+  "template_id": "paper_reproduce",
+  "template_name": "论文复现",
+  "name": "test2",
+  "status": "SUCCESS",
+  "current_stage": null,
+  "created_at": "2026-04-07T23:59:32.285082+08:00",
+  "started_at": "2026-04-07T23:59:34.926472+08:00",
+  "ended_at": "2026-04-08T12:46:42.665884+08:00",
+  "config_snapshot": {
+    "build_batch_size": 10,
+    "question_stage": 1,
+    "question_target_count": 10,
+    "question_batch_size": 5,
+    "answer_modes": [
+      "hyper",
+      "naive"
+    ],
+    "response_batch_size": 5,
+    "auto_continue": false,
+    "embedding_profile": {
+      "embedding_model": "text-embedding-v3",
+      "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "embedding_dim": 1024
+    },
+    "config_version": 2,
+    "runtime_settings": {
+      "llm": {
+        "model_name": "qwen-flash",
+        "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "max_tokens": 2000,
+        "temperature": 0.7
+      },
+      "embedding": {
+        "model_name": "text-embedding-3-small",
+        "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "embedding_dim": 1536
+      }
+    },
+    "stage_configs": {
+      "01_dataset_import": {
+        "params": {}
+      },
+      "02_normalization": {
+        "params": {}
+      },
+      "03_context_dedup": {
+        "params": {}
+      },
+      "04_knowledge_build": {
+        "params": {
+          "batch_size": 10,
+          "chunk_token_size": 1200,
+          "chunk_overlap_token_size": 100
+        },
+        "model": {
+          "model_name": "qwen-flash",
+          "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+          "max_tokens": 2000,
+          "temperature": 0.7
+        },
+        "embedding": {
+          "model_name": "text-embedding-3-small",
+          "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+          "embedding_dim": 1536
+        },
+        "prompt_bundle": {},
+        "source_binding": {}
+      },
+      "05_question_generation": {
+        "params": {
+          "question_stage": 1,
+          "question_target_count": 10,
+          "batch_size": 5,
+          "reference_window_size": 3
+        },
+        "model": {
+          "model_name": "qwen-flash",
+          "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+          "max_tokens": 2000,
+          "temperature": 0.7
+        },
+        "prompt_template": "\nYou are a professional teacher, and your task is to design a single question that contains two interconnected sub-questions, demonstrating a progressive relationship based on the reference.\n################\nReference:\nGiven the following fragment of a data set:\n{context}\n################\nRequirements:\n1. This question should be of the question-and-answer (QA) type, and no answer is required.\n2. The question must include two sub-questions connected by transitional phrases such as \"and\" or \"specifically,\" indicating progression.\n3. Focus on testing the details of the information and knowledge in the reference. Avoid general and macro questions.\n4. Design the question from a professional perspective, considering the domain factors covered by the reference.\n5. Ensure the question is meaningful and challenging, avoiding trivial inquiries.\n6. The question should be based on the complete context, ensuring clarity for the respondent.\n7. State the question directly in a single sentence, without introductory phrases like \"How in this reference?\" or \"What about this data set?\".\n################\nOutput the content of the question in the following structure:\n{{\n    \"Question\": [question description]\n}}",
+        "source_binding": {}
+      },
+      "06_answer_generation": {
+        "params": {
+          "batch_size": 5,
+          "answer_modes": [
+            "hyper",
+            "naive"
+          ]
+        },
+        "model": {
+          "model_name": "qwen-flash",
+          "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+          "max_tokens": 2000,
+          "temperature": 0.7
+        },
+        "query": {
+          "top_k": 60,
+          "max_token_for_text_unit": 1600,
+          "max_token_for_entity_context": 300,
+          "max_token_for_relation_context": 1600,
+          "only_need_context": false,
+          "response_type": "Multiple Paragraphs"
+        },
+        "prompt_bundle": {},
+        "source_binding": {}
+      },
+      "07_scoring_evaluation": {
+        "params": {
+          "batch_size": 5
+        },
+        "model": {
+          "model_name": "qwen-flash",
+          "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+          "max_tokens": 2000,
+          "temperature": 0.7
+        },
+        "prompt_template": "\nYou are an evaluator for RAG experiment answers.\n\nPlease score the answer using the reference document and the question.\nScore each criterion from 0 to 100, and provide a short explanation and a level from 1 to 5.\n\nCriteria:\n- Comprehensiveness\n- Diversity\n- Empowerment\n- Logical\n- Readability\n\nQuestion:\n{question}\n\nReference:\n{reference}\n\nAnswer:\n{answer}\n\nReturn valid JSON only in this shape:\n{{\n  \"Comprehensiveness\": {{\"Explanation\": \"...\", \"Level\": 1, \"Score\": 0}},\n  \"Diversity\": {{\"Explanation\": \"...\", \"Level\": 1, \"Score\": 0}},\n  \"Empowerment\": {{\"Explanation\": \"...\", \"Level\": 1, \"Score\": 0}},\n  \"Logical\": {{\"Explanation\": \"...\", \"Level\": 1, \"Score\": 0}},\n  \"Readability\": {{\"Explanation\": \"...\", \"Level\": 1, \"Score\": 0}}\n}}",
+        "source_binding": {}
+      },
+      "08_selection_evaluation": {
+        "params": {
+          "batch_size": 5
+        },
+        "model": {
+          "model_name": "qwen-flash",
+          "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+          "max_tokens": 2000,
+          "temperature": 0.7
+        },
+        "prompt_template": "\nYou are an evaluator comparing two RAG answers for the same question.\n\nPlease decide which answer is better for each criterion, and provide a short explanation.\nThe winner must be exactly one of: \"Answer 1\", \"Answer 2\", or \"Tie\".\n\nCriteria:\n- Comprehensiveness\n- Empowerment\n- Accuracy\n- Relevance\n- Coherence\n- Clarity\n- Logical\n- Flexibility\n\nQuestion:\n{question}\n\nAnswer 1:\n{answer_a}\n\nAnswer 2:\n{answer_b}\n\nReturn valid JSON only in this shape:\n{{\n  \"Comprehensiveness\": {{\"Winner\": \"Answer 1\", \"Explanation\": \"...\"}},\n  \"Empowerment\": {{\"Winner\": \"Answer 1\", \"Explanation\": \"...\"}},\n  \"Accuracy\": {{\"Winner\": \"Answer 1\", \"Explanation\": \"...\"}},\n  \"Relevance\": {{\"Winner\": \"Answer 1\", \"Explanation\": \"...\"}},\n  \"Coherence\": {{\"Winner\": \"Answer 1\", \"Explanation\": \"...\"}},\n  \"Clarity\": {{\"Winner\": \"Answer 1\", \"Explanation\": \"...\"}},\n  \"Logical\": {{\"Winner\": \"Answer 1\", \"Explanation\": \"...\"}},\n  \"Flexibility\": {{\"Winner\": \"Answer 1\", \"Explanation\": \"...\"}},\n  \"Overall Winner\": \"Answer 1\"\n}}",
+        "source_binding": {}
+      },
+      "09_result_summary": {
+        "params": {}
+      }
+    },
+    "chunk_size": 1200,
+    "chunk_overlap": 100,
+    "eval_batch_size": 5
+  },
+  "summary": {
+    "total_stages": 9,
+    "completed_stages": 9,
+    "failed_stages": 0
+  },
+  "paths": {
+    "root": "/Users/azure/PycharmProjects/Hyper-RAG/web-ui/backend/experiment_data/runs/run_20260407235932_a85be3",
+    "stages": "/Users/azure/PycharmProjects/Hyper-RAG/web-ui/backend/experiment_data/runs/run_20260407235932_a85be3/stages",
+    "artifacts": "/Users/azure/PycharmProjects/Hyper-RAG/web-ui/backend/experiment_data/runs/run_20260407235932_a85be3/artifacts",
+    "logs": "/Users/azure/PycharmProjects/Hyper-RAG/web-ui/backend/experiment_data/runs/run_20260407235932_a85be3/logs.jsonl"
+  }
+}

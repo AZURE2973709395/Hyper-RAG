@@ -1,0 +1,27 @@
+{
+  "stage_id": "09_result_summary",
+  "stage_name": "结果汇总",
+  "mapped_step": "result_summary",
+  "batchable": false,
+  "mode": "auto",
+  "status": "SUCCESS",
+  "progress": 100,
+  "batch_total": 0,
+  "batch_done": 0,
+  "allow_resume": false,
+  "allow_rerun": false,
+  "artifact_ids": [
+    "09_run_summary.json"
+  ],
+  "metrics": {
+    "total_duration_ms": 41726858,
+    "best_mode_by_scoring": "hyper",
+    "completed_stage_count": 9
+  },
+  "started_at": "2026-04-08T12:46:42.656024+08:00",
+  "ended_at": "2026-04-08T12:46:42.663199+08:00",
+  "duration_ms": 7,
+  "error_message": null,
+  "failed_items": [],
+  "checkpoint_path": null
+}

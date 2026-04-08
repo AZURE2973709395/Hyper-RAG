@@ -1,0 +1,20 @@
+
+You are a professional teacher, and your task is to design a single question that contains two interconnected sub-questions, demonstrating a progressive relationship based on the reference.
+################
+Reference:
+Given the following fragment of a data set:
+{context}
+################
+Requirements:
+1. This question should be of the question-and-answer (QA) type, and no answer is required.
+2. The question must include two sub-questions connected by transitional phrases such as "and" or "specifically," indicating progression.
+3. Focus on testing the details of the information and knowledge in the reference. Avoid general and macro questions.
+4. Design the question from a professional perspective, considering the domain factors covered by the reference.
+5. Ensure the question is meaningful and challenging, avoiding trivial inquiries.
+6. The question should be based on the complete context, ensuring clarity for the respondent.
+7. State the question directly in a single sentence, without introductory phrases like "How in this reference?" or "What about this data set?".
+################
+Output the content of the question in the following structure:
+{{
+    "Question": [question description]
+}}

@@ -1,0 +1,15 @@
+{
+  "default_llm_profile_id": "llm_default_builtin",
+  "default_embedding_profile_id": "embedding_default_builtin",
+  "default_prompt_bindings": {
+    "04_knowledge_build": "prompt_hyperrag_insert_builtin",
+    "05_question_generation": "prompt_question_stage_2_builtin",
+    "06_answer_generation": "prompt_hyperrag_query_builtin",
+    "07_scoring_evaluation": "prompt_scoring_builtin",
+    "08_selection_evaluation": "prompt_selection_builtin",
+    "chat_llm_system": "prompt_chat_llm_system_builtin",
+    "hyperrag_insert": "prompt_hyperrag_insert_builtin",
+    "hyperrag_query": "prompt_hyperrag_query_builtin"
+  },
+  "updated_at": "2026-04-08T16:26:15.119078+08:00"
+}

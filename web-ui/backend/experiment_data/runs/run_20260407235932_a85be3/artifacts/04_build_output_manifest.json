@@ -1,0 +1,14 @@
+{
+  "working_dir": "/Users/azure/PycharmProjects/Hyper-RAG/web-ui/backend/experiment_data/runs/run_20260407235932_a85be3/hyperrag_workdir",
+  "files": [
+    "HyperRAG.log",
+    "embedding_profile.json",
+    "hypergraph_chunk_entity_relation.hgdb",
+    "kv_store_full_docs.json",
+    "kv_store_llm_response_cache.json",
+    "kv_store_text_chunks.json",
+    "vdb_chunks.json",
+    "vdb_entities.json",
+    "vdb_relationships.json"
+  ]
+}

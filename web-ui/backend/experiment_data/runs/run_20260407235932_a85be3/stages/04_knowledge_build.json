@@ -1,0 +1,29 @@
+{
+  "stage_id": "04_knowledge_build",
+  "stage_name": "知识库构建",
+  "mapped_step": "step_1_batched",
+  "batchable": true,
+  "mode": "manual",
+  "status": "SUCCESS",
+  "progress": 100,
+  "batch_total": 1,
+  "batch_done": 1,
+  "allow_resume": false,
+  "allow_rerun": false,
+  "artifact_ids": [
+    "04_build_batches.json",
+    "04_build_output_manifest.json"
+  ],
+  "metrics": {
+    "context_count": 1,
+    "build_batch_size": 10,
+    "last_batch_duration_ms": 331625,
+    "last_batch_size": 1
+  },
+  "started_at": "2026-04-08T01:08:48.849657+08:00",
+  "ended_at": "2026-04-08T01:14:20.493647+08:00",
+  "duration_ms": 331643,
+  "error_message": null,
+  "failed_items": [],
+  "checkpoint_path": "/Users/azure/PycharmProjects/Hyper-RAG/web-ui/backend/experiment_data/runs/run_20260407235932_a85be3/artifacts/04_build_batches.json"
+}

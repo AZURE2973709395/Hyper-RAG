@@ -1,0 +1,165 @@
+{
+  "generated_at": "2026-04-08T12:46:42.658753+08:00",
+  "run_id": "run_20260407235932_a85be3",
+  "run_name": "test2",
+  "dataset_id": "dataset_test_20260407233901_189106",
+  "dataset_name": "test",
+  "template_id": "paper_reproduce",
+  "template_name": "论文复现",
+  "question_count": 10,
+  "answer_mode_count": 2,
+  "best_mode_by_scoring": "hyper",
+  "stage_overview": [
+    {
+      "stage_id": "01_dataset_import",
+      "stage_name": "数据集导入",
+      "status": "SUCCESS",
+      "duration_ms": 2,
+      "batch_done": 0,
+      "batch_total": 0
+    },
+    {
+      "stage_id": "02_normalization",
+      "stage_name": "数据规范化",
+      "status": "SUCCESS",
+      "duration_ms": 9,
+      "batch_done": 0,
+      "batch_total": 0
+    },
+    {
+      "stage_id": "03_context_dedup",
+      "stage_name": "Context 去重",
+      "status": "SUCCESS",
+      "duration_ms": 4,
+      "batch_done": 0,
+      "batch_total": 0
+    },
+    {
+      "stage_id": "04_knowledge_build",
+      "stage_name": "知识库构建",
+      "status": "SUCCESS",
+      "duration_ms": 331643,
+      "batch_done": 1,
+      "batch_total": 1
+    },
+    {
+      "stage_id": "05_question_generation",
+      "stage_name": "问题生成",
+      "status": "SUCCESS",
+      "duration_ms": 123623,
+      "batch_done": 2,
+      "batch_total": 2
+    },
+    {
+      "stage_id": "06_answer_generation",
+      "stage_name": "回答生成",
+      "status": "SUCCESS",
+      "duration_ms": 1591700,
+      "batch_done": 4,
+      "batch_total": 4
+    },
+    {
+      "stage_id": "07_scoring_evaluation",
+      "stage_name": "评分评估",
+      "status": "SUCCESS",
+      "duration_ms": 38679965,
+      "batch_done": 4,
+      "batch_total": 4
+    },
+    {
+      "stage_id": "08_selection_evaluation",
+      "stage_name": "选择评估",
+      "status": "SUCCESS",
+      "duration_ms": 999912,
+      "batch_done": 2,
+      "batch_total": 2
+    },
+    {
+      "stage_id": "09_result_summary",
+      "stage_name": "结果汇总",
+      "status": "RUNNING",
+      "duration_ms": 0,
+      "batch_done": 0,
+      "batch_total": 0
+    }
+  ],
+  "totals": {
+    "duration_ms": 41726858,
+    "stage_count": 9,
+    "completed_stage_count": 9,
+    "failed_stage_count": 0
+  },
+  "scoring_summary": {
+    "generated_at": "2026-04-08T12:29:12.741026+08:00",
+    "mode_count": 2,
+    "ranked_modes": [
+      {
+        "mode": "hyper",
+        "average_score": 98.86
+      },
+      {
+        "mode": "naive",
+        "average_score": 97.14
+      }
+    ],
+    "best_mode": "hyper",
+    "by_mode": {
+      "hyper": {
+        "scored_item_count": 10,
+        "criterion_averages": {
+          "Comprehensiveness": 99.2,
+          "Diversity": 98.5,
+          "Empowerment": 98.7,
+          "Logical": 99.6,
+          "Readability": 98.3
+        },
+        "average_score": 98.86
+      },
+      "naive": {
+        "scored_item_count": 10,
+        "criterion_averages": {
+          "Comprehensiveness": 98.3,
+          "Diversity": 94.6,
+          "Empowerment": 96.8,
+          "Logical": 99.0,
+          "Readability": 97.0
+        },
+        "average_score": 97.14
+      }
+    }
+  },
+  "selection_summary": {
+    "generated_at": "2026-04-08T12:46:42.647552+08:00",
+    "comparison_pair_count": 1,
+    "winner_matrix": {
+      "hyper": {
+        "naive": {
+          "wins": 10,
+          "losses": 0,
+          "ties": 0,
+          "comparison_count": 10
+        }
+      },
+      "naive": {
+        "hyper": {
+          "wins": 0,
+          "losses": 10,
+          "ties": 0,
+          "comparison_count": 10
+        }
+      }
+    },
+    "pairs": [
+      {
+        "mode_a": "hyper",
+        "mode_b": "naive",
+        "comparison_count": 10,
+        "winner_counts": {
+          "hyper": 10,
+          "naive": 0,
+          "tie": 0
+        }
+      }
+    ]
+  }
+}

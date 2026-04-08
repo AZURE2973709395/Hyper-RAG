@@ -1,0 +1,77 @@
+{"timestamp": "2026-04-07T23:59:34.927519+08:00", "level": "INFO", "stage_id": null, "message": "Run started", "extra": {}}
+{"timestamp": "2026-04-07T23:59:34.930136+08:00", "level": "INFO", "stage_id": "01_dataset_import", "message": "Stage started: 数据集导入", "extra": {}}
+{"timestamp": "2026-04-07T23:59:34.933081+08:00", "level": "INFO", "stage_id": "01_dataset_import", "message": "Dataset import stage finished", "extra": {}}
+{"timestamp": "2026-04-07T23:59:34.935543+08:00", "level": "INFO", "stage_id": "02_normalization", "message": "Stage started: 数据规范化", "extra": {}}
+{"timestamp": "2026-04-07T23:59:34.945224+08:00", "level": "INFO", "stage_id": "02_normalization", "message": "Normalized 1 records", "extra": {}}
+{"timestamp": "2026-04-07T23:59:34.948372+08:00", "level": "INFO", "stage_id": "03_context_dedup", "message": "Stage started: Context 去重", "extra": {}}
+{"timestamp": "2026-04-07T23:59:34.952190+08:00", "level": "INFO", "stage_id": "03_context_dedup", "message": "Context dedup finished, unique contexts: 1", "extra": {}}
+{"timestamp": "2026-04-07T23:59:34.954071+08:00", "level": "INFO", "stage_id": "04_knowledge_build", "message": "Stage started: 知识库构建", "extra": {}}
+{"timestamp": "2026-04-07T23:59:34.961393+08:00", "level": "ERROR", "stage_id": "04_knowledge_build", "message": "Run failed: [Errno 2] No such file or directory: '/Users/azure/PycharmProjects/Hyper-RAG/web-ui/backend/experiment_data/runs/run_20260407235932_a85be3/hyperrag_workdir/HyperRAG.log'", "extra": {}}
+{"timestamp": "2026-04-08T00:44:38.063483+08:00", "level": "INFO", "stage_id": null, "message": "Run started", "extra": {}}
+{"timestamp": "2026-04-08T00:44:38.067134+08:00", "level": "INFO", "stage_id": "04_knowledge_build", "message": "Stage started: 知识库构建", "extra": {}}
+{"timestamp": "2026-04-08T00:44:49.097059+08:00", "level": "ERROR", "stage_id": "04_knowledge_build", "message": "Run failed: Error code: 401 - {'error': {'message': 'Incorrect API key provided: sk-IDQO7***************************************T7Np. You can find your API key at https://platform.openai.com/account/api-keys.', 'type': 'invalid_request_error', 'code': 'invalid_api_key', 'param': None}, 'status': 401}", "extra": {}}
+{"timestamp": "2026-04-08T00:48:29.734518+08:00", "level": "INFO", "stage_id": null, "message": "Run started", "extra": {}}
+{"timestamp": "2026-04-08T00:48:29.739569+08:00", "level": "INFO", "stage_id": "04_knowledge_build", "message": "Stage started: 知识库构建", "extra": {}}
+{"timestamp": "2026-04-08T00:48:29.751762+08:00", "level": "ERROR", "stage_id": "04_knowledge_build", "message": "Run failed: Embedding dim mismatch, expected: 1024, but loaded: 1536", "extra": {}}
+{"timestamp": "2026-04-08T00:50:16.235074+08:00", "level": "INFO", "stage_id": null, "message": "Run started", "extra": {}}
+{"timestamp": "2026-04-08T00:50:16.239598+08:00", "level": "INFO", "stage_id": "04_knowledge_build", "message": "Stage started: 知识库构建", "extra": {}}
+{"timestamp": "2026-04-08T00:50:16.248841+08:00", "level": "ERROR", "stage_id": "04_knowledge_build", "message": "Run failed: Embedding dim mismatch, expected: 1024, but loaded: 1536", "extra": {}}
+{"timestamp": "2026-04-08T01:08:48.835741+08:00", "level": "WARNING", "stage_id": "04_knowledge_build", "message": "Run state was reset from 04_knowledge_build: embedding profile changed, rebuilding knowledge index with current settings (existing={'embedding_dim': 1536}, current={'embedding_model': 'text-embedding-v3', 'embedding_dim': 1024, 'base_url': 'https://dashscope.aliyuncs.com/compatible-mode/v1'})", "extra": {}}
+{"timestamp": "2026-04-08T01:08:48.848522+08:00", "level": "INFO", "stage_id": null, "message": "Run started", "extra": {}}
+{"timestamp": "2026-04-08T01:08:48.850670+08:00", "level": "INFO", "stage_id": "04_knowledge_build", "message": "Stage started: 知识库构建", "extra": {}}
+{"timestamp": "2026-04-08T01:14:20.491775+08:00", "level": "INFO", "stage_id": "04_knowledge_build", "message": "Knowledge build batch finished: 1/1 (1 items)", "extra": {"duration_ms": 331625, "batch_size": 1}}
+{"timestamp": "2026-04-08T01:14:20.494271+08:00", "level": "INFO", "stage_id": "04_knowledge_build", "message": "Stage finished: 知识库构建", "extra": {}}
+{"timestamp": "2026-04-08T01:14:20.495971+08:00", "level": "INFO", "stage_id": "05_question_generation", "message": "Stage started: 问题生成", "extra": {}}
+{"timestamp": "2026-04-08T01:14:27.067399+08:00", "level": "INFO", "stage_id": "05_question_generation", "message": "Question batch finished: 1/2", "extra": {"question_count": 5, "failed_count": 0}}
+{"timestamp": "2026-04-08T01:14:27.070363+08:00", "level": "INFO", "stage_id": "05_question_generation", "message": "Stage waiting approval after batch progress 1/2", "extra": {}}
+{"timestamp": "2026-04-08T01:16:15.560087+08:00", "level": "INFO", "stage_id": null, "message": "Run started", "extra": {}}
+{"timestamp": "2026-04-08T01:16:15.561468+08:00", "level": "INFO", "stage_id": "05_question_generation", "message": "Stage started: 问题生成", "extra": {}}
+{"timestamp": "2026-04-08T01:16:24.118901+08:00", "level": "INFO", "stage_id": "05_question_generation", "message": "Question batch finished: 2/2", "extra": {"question_count": 10, "failed_count": 0}}
+{"timestamp": "2026-04-08T01:16:24.119885+08:00", "level": "INFO", "stage_id": "05_question_generation", "message": "Stage finished: 问题生成", "extra": {}}
+{"timestamp": "2026-04-08T01:17:13.675123+08:00", "level": "INFO", "stage_id": null, "message": "Run started", "extra": {}}
+{"timestamp": "2026-04-08T01:17:13.682185+08:00", "level": "INFO", "stage_id": "06_answer_generation", "message": "Stage started: 回答生成", "extra": {}}
+{"timestamp": "2026-04-08T01:19:55.109530+08:00", "level": "INFO", "stage_id": null, "message": "Run started", "extra": {}}
+{"timestamp": "2026-04-08T01:19:55.117459+08:00", "level": "INFO", "stage_id": "06_answer_generation", "message": "Stage started: 回答生成", "extra": {}}
+{"timestamp": "2026-04-08T01:37:02.934871+08:00", "level": "INFO", "stage_id": null, "message": "Run started", "extra": {}}
+{"timestamp": "2026-04-08T01:37:02.938622+08:00", "level": "INFO", "stage_id": "06_answer_generation", "message": "Stage started: 回答生成", "extra": {}}
+{"timestamp": "2026-04-08T01:38:19.458124+08:00", "level": "INFO", "stage_id": "06_answer_generation", "message": "Answer batch finished: 1/4", "extra": {"failed_count": 0}}
+{"timestamp": "2026-04-08T01:38:19.461169+08:00", "level": "INFO", "stage_id": "06_answer_generation", "message": "Stage waiting approval after batch progress 1/4", "extra": {}}
+{"timestamp": "2026-04-08T01:39:31.628513+08:00", "level": "INFO", "stage_id": null, "message": "Run started", "extra": {}}
+{"timestamp": "2026-04-08T01:39:31.632236+08:00", "level": "INFO", "stage_id": "06_answer_generation", "message": "Stage started: 回答生成", "extra": {}}
+{"timestamp": "2026-04-08T01:40:29.616968+08:00", "level": "INFO", "stage_id": "06_answer_generation", "message": "Answer batch finished: 2/4", "extra": {"failed_count": 0}}
+{"timestamp": "2026-04-08T01:40:29.619752+08:00", "level": "INFO", "stage_id": "06_answer_generation", "message": "Stage waiting approval after batch progress 2/4", "extra": {}}
+{"timestamp": "2026-04-08T01:42:36.461736+08:00", "level": "INFO", "stage_id": null, "message": "Run started", "extra": {}}
+{"timestamp": "2026-04-08T01:42:36.466710+08:00", "level": "INFO", "stage_id": "06_answer_generation", "message": "Stage started: 回答生成", "extra": {}}
+{"timestamp": "2026-04-08T01:43:00.446248+08:00", "level": "INFO", "stage_id": "06_answer_generation", "message": "Answer batch finished: 3/4", "extra": {"failed_count": 0}}
+{"timestamp": "2026-04-08T01:43:00.450370+08:00", "level": "INFO", "stage_id": "06_answer_generation", "message": "Stage waiting approval after batch progress 3/4", "extra": {}}
+{"timestamp": "2026-04-08T01:43:20.375383+08:00", "level": "INFO", "stage_id": null, "message": "Run started", "extra": {}}
+{"timestamp": "2026-04-08T01:43:20.379621+08:00", "level": "INFO", "stage_id": "06_answer_generation", "message": "Stage started: 回答生成", "extra": {}}
+{"timestamp": "2026-04-08T01:43:45.379168+08:00", "level": "INFO", "stage_id": "06_answer_generation", "message": "Answer batch finished: 4/4", "extra": {"failed_count": 0}}
+{"timestamp": "2026-04-08T01:43:45.383432+08:00", "level": "INFO", "stage_id": "06_answer_generation", "message": "Stage finished: 回答生成", "extra": {}}
+{"timestamp": "2026-04-08T01:44:32.776158+08:00", "level": "INFO", "stage_id": null, "message": "Run started", "extra": {}}
+{"timestamp": "2026-04-08T01:44:32.780642+08:00", "level": "INFO", "stage_id": "07_scoring_evaluation", "message": "Stage started: 评分评估", "extra": {}}
+{"timestamp": "2026-04-08T01:45:12.999990+08:00", "level": "INFO", "stage_id": "07_scoring_evaluation", "message": "Scoring batch finished: 1/4", "extra": {"success_count": 5, "failed_count": 0}}
+{"timestamp": "2026-04-08T01:45:13.003089+08:00", "level": "INFO", "stage_id": "07_scoring_evaluation", "message": "Stage waiting approval after batch progress 1/4", "extra": {}}
+{"timestamp": "2026-04-08T01:45:43.807048+08:00", "level": "INFO", "stage_id": null, "message": "Run started", "extra": {}}
+{"timestamp": "2026-04-08T01:45:43.812736+08:00", "level": "INFO", "stage_id": "07_scoring_evaluation", "message": "Stage started: 评分评估", "extra": {}}
+{"timestamp": "2026-04-08T01:46:21.343294+08:00", "level": "INFO", "stage_id": "07_scoring_evaluation", "message": "Scoring batch finished: 2/4", "extra": {"success_count": 5, "failed_count": 0}}
+{"timestamp": "2026-04-08T01:46:21.345895+08:00", "level": "INFO", "stage_id": "07_scoring_evaluation", "message": "Stage waiting approval after batch progress 2/4", "extra": {}}
+{"timestamp": "2026-04-08T01:49:35.964897+08:00", "level": "INFO", "stage_id": null, "message": "Run started", "extra": {}}
+{"timestamp": "2026-04-08T01:49:35.968250+08:00", "level": "INFO", "stage_id": "07_scoring_evaluation", "message": "Stage started: 评分评估", "extra": {}}
+{"timestamp": "2026-04-08T01:50:13.741994+08:00", "level": "INFO", "stage_id": "07_scoring_evaluation", "message": "Scoring batch finished: 3/4", "extra": {"success_count": 5, "failed_count": 0}}
+{"timestamp": "2026-04-08T01:50:13.744263+08:00", "level": "INFO", "stage_id": "07_scoring_evaluation", "message": "Stage waiting approval after batch progress 3/4", "extra": {}}
+{"timestamp": "2026-04-08T12:28:32.872028+08:00", "level": "INFO", "stage_id": null, "message": "Run started", "extra": {}}
+{"timestamp": "2026-04-08T12:28:32.876398+08:00", "level": "INFO", "stage_id": "07_scoring_evaluation", "message": "Stage started: 评分评估", "extra": {}}
+{"timestamp": "2026-04-08T12:29:12.737867+08:00", "level": "INFO", "stage_id": "07_scoring_evaluation", "message": "Scoring batch finished: 4/4", "extra": {"success_count": 5, "failed_count": 0}}
+{"timestamp": "2026-04-08T12:29:12.745727+08:00", "level": "INFO", "stage_id": "07_scoring_evaluation", "message": "Stage finished: 评分评估", "extra": {}}
+{"timestamp": "2026-04-08T12:30:02.736502+08:00", "level": "INFO", "stage_id": null, "message": "Run started", "extra": {}}
+{"timestamp": "2026-04-08T12:30:02.739928+08:00", "level": "INFO", "stage_id": "08_selection_evaluation", "message": "Stage started: 选择评估", "extra": {}}
+{"timestamp": "2026-04-08T12:30:42.660628+08:00", "level": "INFO", "stage_id": "08_selection_evaluation", "message": "Selection batch finished: 1/2", "extra": {"success_count": 5, "failed_count": 0}}
+{"timestamp": "2026-04-08T12:30:42.663069+08:00", "level": "INFO", "stage_id": "08_selection_evaluation", "message": "Stage waiting approval after batch progress 1/2", "extra": {}}
+{"timestamp": "2026-04-08T12:46:02.953833+08:00", "level": "INFO", "stage_id": null, "message": "Run started", "extra": {}}
+{"timestamp": "2026-04-08T12:46:02.957843+08:00", "level": "INFO", "stage_id": "08_selection_evaluation", "message": "Stage started: 选择评估", "extra": {}}
+{"timestamp": "2026-04-08T12:46:42.646516+08:00", "level": "INFO", "stage_id": "08_selection_evaluation", "message": "Selection batch finished: 2/2", "extra": {"success_count": 5, "failed_count": 0}}
+{"timestamp": "2026-04-08T12:46:42.652613+08:00", "level": "INFO", "stage_id": "08_selection_evaluation", "message": "Stage finished: 选择评估", "extra": {}}
+{"timestamp": "2026-04-08T12:46:42.657308+08:00", "level": "INFO", "stage_id": "09_result_summary", "message": "Stage started: 结果汇总", "extra": {}}
+{"timestamp": "2026-04-08T12:46:42.664505+08:00", "level": "INFO", "stage_id": "09_result_summary", "message": "Result summary generated", "extra": {}}
+{"timestamp": "2026-04-08T12:46:42.666265+08:00", "level": "INFO", "stage_id": null, "message": "Run completed successfully", "extra": {}}

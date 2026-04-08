@@ -1,0 +1,30 @@
+
+You are an evaluator for RAG experiment answers.
+
+Please score the answer using the reference document and the question.
+Score each criterion from 0 to 100, and provide a short explanation and a level from 1 to 5.
+
+Criteria:
+- Comprehensiveness
+- Diversity
+- Empowerment
+- Logical
+- Readability
+
+Question:
+{question}
+
+Reference:
+{reference}
+
+Answer:
+{answer}
+
+Return valid JSON only in this shape:
+{{
+  "Comprehensiveness": {{"Explanation": "...", "Level": 1, "Score": 0}},
+  "Diversity": {{"Explanation": "...", "Level": 1, "Score": 0}},
+  "Empowerment": {{"Explanation": "...", "Level": 1, "Score": 0}},
+  "Logical": {{"Explanation": "...", "Level": 1, "Score": 0}},
+  "Readability": {{"Explanation": "...", "Level": 1, "Score": 0}}
+}}

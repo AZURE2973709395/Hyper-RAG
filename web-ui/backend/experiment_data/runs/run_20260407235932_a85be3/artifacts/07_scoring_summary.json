@@ -1,0 +1,39 @@
+{
+  "generated_at": "2026-04-08T12:29:12.741026+08:00",
+  "mode_count": 2,
+  "ranked_modes": [
+    {
+      "mode": "hyper",
+      "average_score": 98.86
+    },
+    {
+      "mode": "naive",
+      "average_score": 97.14
+    }
+  ],
+  "best_mode": "hyper",
+  "by_mode": {
+    "hyper": {
+      "scored_item_count": 10,
+      "criterion_averages": {
+        "Comprehensiveness": 99.2,
+        "Diversity": 98.5,
+        "Empowerment": 98.7,
+        "Logical": 99.6,
+        "Readability": 98.3
+      },
+      "average_score": 98.86
+    },
+    "naive": {
+      "scored_item_count": 10,
+      "criterion_averages": {
+        "Comprehensiveness": 98.3,
+        "Diversity": 94.6,
+        "Empowerment": 96.8,
+        "Logical": 99.0,
+        "Readability": 97.0
+      },
+      "average_score": 97.14
+    }
+  }
+}

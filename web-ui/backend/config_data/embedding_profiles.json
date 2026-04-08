@@ -1,0 +1,25 @@
+{
+  "metadata": {
+    "version": "1.0.0",
+    "last_updated": "2026-04-08T16:26:15.118260+08:00"
+  },
+  "items": {
+    "embedding_default_builtin": {
+      "embedding_profile_id": "embedding_default_builtin",
+      "name": "默认 Embedding (text-embedding-3-small)",
+      "description": "从 settings.json 生成的默认 Embedding 配置",
+      "provider": "openai-compatible",
+      "model_name": "text-embedding-3-small",
+      "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "api_key_mode": "inherit_settings",
+      "api_key": "",
+      "embedding_dim": 1536,
+      "tags": [],
+      "is_builtin": true,
+      "readonly": false,
+      "version": "1.0.0",
+      "created_at": null,
+      "updated_at": null
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{"timestamp": "2026-04-08T13:37:00.180868+08:00", "level": "INFO", "stage_id": "01_dataset_import", "message": "Stage config updated: 01_dataset_import", "extra": {"edit_scope": "full"}}
+{"timestamp": "2026-04-08T13:37:09.811814+08:00", "level": "INFO", "stage_id": "01_dataset_import", "message": "Stage config updated: 01_dataset_import", "extra": {"edit_scope": "full"}}
+{"timestamp": "2026-04-08T13:37:15.909300+08:00", "level": "INFO", "stage_id": null, "message": "Run started", "extra": {}}
+{"timestamp": "2026-04-08T13:37:15.913383+08:00", "level": "INFO", "stage_id": "01_dataset_import", "message": "Stage started: 数据集导入", "extra": {}}
+{"timestamp": "2026-04-08T13:37:15.918362+08:00", "level": "INFO", "stage_id": "01_dataset_import", "message": "Dataset import stage finished", "extra": {}}
+{"timestamp": "2026-04-08T13:37:15.921927+08:00", "level": "INFO", "stage_id": "02_normalization", "message": "Stage started: 数据规范化", "extra": {}}
+{"timestamp": "2026-04-08T13:37:15.927483+08:00", "level": "INFO", "stage_id": "02_normalization", "message": "Normalized 1 records", "extra": {}}
+{"timestamp": "2026-04-08T13:37:15.932074+08:00", "level": "INFO", "stage_id": "03_context_dedup", "message": "Stage started: Context 去重", "extra": {}}
+{"timestamp": "2026-04-08T13:37:15.937900+08:00", "level": "INFO", "stage_id": "03_context_dedup", "message": "Context dedup finished, unique contexts: 1", "extra": {}}
+{"timestamp": "2026-04-08T13:37:15.940952+08:00", "level": "INFO", "stage_id": "04_knowledge_build", "message": "Stage started: 知识库构建", "extra": {}}
+{"timestamp": "2026-04-08T13:37:16.508643+08:00", "level": "ERROR", "stage_id": "04_knowledge_build", "message": "Run failed: Error code: 404 - {'error': {'message': 'The model `text-embedding-3-small` does not exist or you do not have access to it.', 'type': 'invalid_request_error', 'param': None, 'code': 'model_not_found'}, 'request_id': '416ae960-9027-92e3-9b02-554bac6582dd'}", "extra": {}}

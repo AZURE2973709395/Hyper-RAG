@@ -1,0 +1,500 @@
+import asyncio
+import importlib
+import json
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+
+
+BACKEND_DIR = Path(__file__).resolve().parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+
+fake_hyperrag = types.ModuleType("hyperrag")
+fake_hyperrag.__spec__ = importlib.machinery.ModuleSpec("hyperrag", loader=None)
+
+
+class FakeQueryParam:
+    def __init__(self, mode=None, return_type=None, **kwargs):
+        self.mode = mode
+        self.return_type = return_type
+        for key, value in kwargs.items():
+            setattr(self, key, value)
+
+
+class FakeHyperRAG:
+    insert_sleep_s = 0.0
+    require_existing_working_dir = False
+
+    def __init__(self, working_dir, llm_model_func=None, embedding_func=None, **kwargs):
+        self.working_dir = Path(working_dir)
+        if self.require_existing_working_dir and not self.working_dir.exists():
+            raise FileNotFoundError(2, "No such file or directory", str(self.working_dir / "HyperRAG.log"))
+        self.working_dir.mkdir(parents=True, exist_ok=True)
+        self.extra_kwargs = kwargs
+
+    async def ainsert(self, contexts):
+        if self.insert_sleep_s:
+            await asyncio.sleep(self.insert_sleep_s)
+        marker = self.working_dir / "insert_log.txt"
+        with open(marker, "a", encoding="utf-8") as f:
+            if isinstance(contexts, str):
+                contexts = [contexts]
+            for context in contexts:
+                f.write(context.replace("\n", " ") + "\n")
+
+    async def aquery(self, question, query_param=None):
+        return {
+            "response": f"fake-answer::{question}",
+            "mode": getattr(query_param, "mode", None),
+            "entities": [],
+            "hyperedges": [],
+            "text_units": [],
+        }
+
+
+fake_hyperrag.HyperRAG = FakeHyperRAG
+fake_hyperrag.QueryParam = FakeQueryParam
+
+fake_utils = types.ModuleType("hyperrag.utils")
+fake_utils.__spec__ = importlib.machinery.ModuleSpec("hyperrag.utils", loader=None)
+
+
+class FakeEmbeddingFunc:
+    def __init__(self, embedding_dim=None, max_token_size=None, func=None):
+        self.embedding_dim = embedding_dim
+        self.max_token_size = max_token_size
+        self.func = func
+
+
+fake_utils.EmbeddingFunc = FakeEmbeddingFunc
+
+sys.modules["hyperrag"] = fake_hyperrag
+sys.modules["hyperrag.utils"] = fake_utils
+
+import experiment_runner as experiment_runner_module
+experiment_runner_module = importlib.reload(experiment_runner_module)
+ExperimentRunner = experiment_runner_module.ExperimentRunner
+from experiment_store import ExperimentStore
+
+
+async def fake_llm(prompt, **kwargs):
+    _ = (prompt, kwargs)
+    if "Overall Winner" in prompt and "Answer 1:" in prompt and "Answer 2:" in prompt:
+        return json.dumps(
+            {
+                "Comprehensiveness": {"Winner": "Answer 1", "Explanation": "A"},
+                "Empowerment": {"Winner": "Answer 1", "Explanation": "A"},
+                "Accuracy": {"Winner": "Answer 1", "Explanation": "A"},
+                "Relevance": {"Winner": "Answer 1", "Explanation": "A"},
+                "Coherence": {"Winner": "Answer 1", "Explanation": "A"},
+                "Clarity": {"Winner": "Answer 1", "Explanation": "A"},
+                "Logical": {"Winner": "Answer 1", "Explanation": "A"},
+                "Flexibility": {"Winner": "Answer 1", "Explanation": "A"},
+                "Overall Winner": "Answer 1",
+            }
+        )
+    if "Comprehensiveness" in prompt and "Readability" in prompt and "Return valid JSON only" in prompt:
+        return json.dumps(
+            {
+                "Comprehensiveness": {"Explanation": "good", "Level": 4, "Score": 82},
+                "Diversity": {"Explanation": "good", "Level": 4, "Score": 78},
+                "Empowerment": {"Explanation": "good", "Level": 4, "Score": 80},
+                "Logical": {"Explanation": "good", "Level": 4, "Score": 84},
+                "Readability": {"Explanation": "good", "Level": 4, "Score": 86},
+            }
+        )
+    return '{"Question": "测试问题"}'
+
+
+async def fake_embedding(texts):
+    _ = texts
+    return []
+
+
+def load_settings():
+    return {
+        "modelName": "gpt-5-mini",
+        "baseUrl": "https://api.openai.com/v1",
+        "maxTokens": 2000,
+        "temperature": 0.7,
+        "embeddingModel": "text-embedding-3-small",
+        "embeddingDim": 8,
+    }
+
+
+class ExperimentRunnerTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.store = ExperimentStore(Path(self.temp_dir.name) / "experiment_data")
+        self.runner = ExperimentRunner(self.store, fake_llm, fake_embedding, load_settings)
+        FakeHyperRAG.insert_sleep_s = 0.0
+        FakeHyperRAG.require_existing_working_dir = False
+
+    async def asyncTearDown(self):
+        self.temp_dir.cleanup()
+
+    async def wait_for_run(self, run_id: str):
+        while run_id in self.runner.active_tasks:
+            await asyncio.sleep(0.05)
+
+    def create_dataset_with_jsonl(self, name: str, contexts: list[str]):
+        dataset = self.store.create_dataset(name, source_type="jsonl")
+        raw_path = Path(dataset["paths"]["raw"]) / "sample.jsonl"
+        raw_path.write_text(
+            "\n".join([f'{{"context": "{context}"}}' for context in contexts]),
+            encoding="utf-8",
+        )
+        self.store.add_dataset_file(
+            dataset["dataset_id"],
+            filename="sample.jsonl",
+            saved_path=raw_path,
+            size_bytes=raw_path.stat().st_size,
+            file_type="jsonl",
+        )
+        return dataset
+
+    async def test_start_run_without_uploaded_files_is_blocked_before_pipeline(self):
+        dataset = self.store.create_dataset("empty-dataset", source_type="jsonl")
+        run = self.store.create_run(dataset["dataset_id"], "paper_reproduce", "empty-run", {})
+
+        with self.assertRaisesRegex(ValueError, "Please upload files before starting the run"):
+            await self.runner.start_run(run["run_id"], mode="auto")
+
+        run_state = self.store.get_run(run["run_id"])
+        stage_state = self.store.get_stage(run["run_id"], "01_dataset_import")
+        self.assertEqual(run_state["status"], "PENDING")
+        self.assertEqual(stage_state["status"], "PENDING")
+        self.assertTrue(
+            any("Please upload files before starting the run" in log["message"] for log in run_state["logs"])
+        )
+
+    async def test_get_run_detail_exposes_resolved_stage_configuration(self):
+        dataset = self.create_dataset_with_jsonl("config-detail", ["alpha"])
+        run = self.store.create_run(
+            dataset["dataset_id"],
+            "paper_reproduce",
+            "config-detail-run",
+            {
+                "build_batch_size": 2,
+                "chunk_size": 256,
+                "chunk_overlap": 24,
+                "question_target_count": 3,
+                "question_batch_size": 2,
+                "answer_modes": ["hyper"],
+                "auto_continue": False,
+            },
+        )
+
+        detail = self.runner.get_run_detail(run["run_id"])
+        stage_map = {stage["stage_id"]: stage for stage in detail["stages"]}
+
+        self.assertIn("resolved_runtime_settings", detail)
+        self.assertIn("resolved_stage_configs", detail)
+        self.assertEqual(
+            detail["resolved_stage_configs"]["04_knowledge_build"]["params"]["batch_size"],
+            2,
+        )
+        self.assertEqual(
+            detail["resolved_stage_configs"]["04_knowledge_build"]["params"]["chunk_token_size"],
+            256,
+        )
+        self.assertEqual(
+            detail["resolved_stage_configs"]["05_question_generation"]["params"]["question_target_count"],
+            3,
+        )
+        self.assertTrue(stage_map["05_question_generation"]["config_editable"])
+        self.assertEqual(stage_map["05_question_generation"]["config_edit_scope"], "full")
+        self.assertIn("prompt_template", stage_map["05_question_generation"]["config"])
+
+    async def test_update_stage_configuration_supports_pending_stage_override(self):
+        dataset = self.create_dataset_with_jsonl("config-update", ["alpha"])
+        run = self.store.create_run(
+            dataset["dataset_id"],
+            "paper_reproduce",
+            "config-update-run",
+            {"auto_continue": False},
+        )
+
+        updated = self.runner.update_stage_configuration(
+            run["run_id"],
+            "04_knowledge_build",
+            {
+                "params": {
+                    "batch_size": 3,
+                    "chunk_token_size": 512,
+                    "chunk_overlap_token_size": 64,
+                },
+                "model": {
+                    "model_name": "qwen-plus",
+                    "base_url": "https://example.invalid/v1",
+                    "max_tokens": 4096,
+                    "temperature": 0.2,
+                },
+                "embedding": {
+                    "model_name": "text-embedding-v3",
+                    "base_url": "https://example.invalid/v1",
+                    "embedding_dim": 1024,
+                },
+            },
+        )
+
+        stage_map = {stage["stage_id"]: stage for stage in updated["stages"]}
+        build_config = stage_map["04_knowledge_build"]["config"]
+        snapshot = self.store.get_run(run["run_id"])["config_snapshot"]
+
+        self.assertEqual(build_config["params"]["batch_size"], 3)
+        self.assertEqual(build_config["params"]["chunk_token_size"], 512)
+        self.assertEqual(build_config["model"]["model_name"], "qwen-plus")
+        self.assertEqual(build_config["embedding"]["embedding_dim"], 1024)
+        self.assertEqual(snapshot["build_batch_size"], 3)
+        self.assertEqual(snapshot["chunk_size"], 512)
+        self.assertEqual(snapshot["chunk_overlap"], 64)
+
+    async def test_update_stage_configuration_limits_started_stage_scope(self):
+        dataset = self.create_dataset_with_jsonl("config-limited", ["alpha"])
+        run = self.store.create_run(
+            dataset["dataset_id"],
+            "paper_reproduce",
+            "config-limited-run",
+            {"auto_continue": False},
+        )
+        self.store.update_stage(
+            run["run_id"],
+            "05_question_generation",
+            {"status": "WAITING_APPROVAL"},
+        )
+        self.store.update_run(
+            run["run_id"],
+            {"status": "WAITING_APPROVAL", "current_stage": "05_question_generation"},
+        )
+
+        updated = self.runner.update_stage_configuration(
+            run["run_id"],
+            "05_question_generation",
+            {
+                "prompt_template": "Custom prompt: {context}",
+                "model": {"model_name": "qwen-max"},
+            },
+        )
+        stage_map = {stage["stage_id"]: stage for stage in updated["stages"]}
+        self.assertEqual(
+            stage_map["05_question_generation"]["config"]["prompt_template"],
+            "Custom prompt: {context}",
+        )
+        self.assertEqual(
+            stage_map["05_question_generation"]["config"]["model"]["model_name"],
+            "qwen-max",
+        )
+
+        with self.assertRaisesRegex(ValueError, "仅允许修改"):
+            self.runner.update_stage_configuration(
+                run["run_id"],
+                "05_question_generation",
+                {"params": {"batch_size": 9}},
+            )
+
+    async def test_only_one_heavy_run_can_execute_at_once(self):
+        dataset1 = self.create_dataset_with_jsonl("run-1", ["a", "b"])
+        dataset2 = self.create_dataset_with_jsonl("run-2", ["c", "d"])
+        run1 = self.store.create_run(dataset1["dataset_id"], "paper_reproduce", "run-1", {"build_batch_size": 1})
+        run2 = self.store.create_run(dataset2["dataset_id"], "paper_reproduce", "run-2", {"build_batch_size": 1})
+
+        FakeHyperRAG.insert_sleep_s = 0.2
+        await self.runner.start_run(run1["run_id"], mode="auto")
+        while run1["run_id"] not in self.runner.active_tasks:
+            await asyncio.sleep(0.01)
+
+        with self.assertRaisesRegex(ValueError, "only supports one heavy run at a time"):
+            await self.runner.start_run(run2["run_id"], mode="auto")
+
+        await self.wait_for_run(run1["run_id"])
+
+    async def test_auto_start_stops_after_first_step1_batch(self):
+        dataset = self.create_dataset_with_jsonl("step1-batched", ["a", "b", "c"])
+        run = self.store.create_run(
+            dataset["dataset_id"],
+            "paper_reproduce",
+            "step1-batched-run",
+            {
+                "build_batch_size": 1,
+                "question_target_count": 1,
+                "question_batch_size": 1,
+                "response_batch_size": 1,
+                "answer_modes": ["hyper"],
+                "auto_continue": False,
+            },
+        )
+
+        await self.runner.start_run(run["run_id"], mode="auto")
+        await self.wait_for_run(run["run_id"])
+
+        run_state = self.store.get_run(run["run_id"])
+        step1_state = self.store.get_stage(run["run_id"], "04_knowledge_build")
+        self.assertEqual(run_state["status"], "WAITING_APPROVAL")
+        self.assertEqual(run_state["current_stage"], "04_knowledge_build")
+        self.assertEqual(step1_state["status"], "WAITING_APPROVAL")
+        self.assertEqual(step1_state["batch_done"], 1)
+        self.assertEqual(step1_state["batch_total"], 3)
+
+    async def test_knowledge_build_ensures_workdir_before_hyperrag_init(self):
+        dataset = self.create_dataset_with_jsonl("workdir-required", ["a", "b"])
+        run = self.store.create_run(
+            dataset["dataset_id"],
+            "paper_reproduce",
+            "workdir-required-run",
+            {
+                "build_batch_size": 1,
+                "question_target_count": 1,
+                "question_batch_size": 1,
+                "response_batch_size": 1,
+                "answer_modes": ["hyper"],
+                "auto_continue": False,
+            },
+        )
+
+        FakeHyperRAG.require_existing_working_dir = True
+        await self.runner.start_run(run["run_id"], mode="auto")
+        await self.wait_for_run(run["run_id"])
+
+        run_state = self.store.get_run(run["run_id"])
+        step1_state = self.store.get_stage(run["run_id"], "04_knowledge_build")
+        working_dir = Path(run_state["paths"]["root"]) / "hyperrag_workdir"
+
+        self.assertTrue(working_dir.exists())
+        self.assertEqual(run_state["status"], "WAITING_APPROVAL")
+        self.assertEqual(step1_state["status"], "WAITING_APPROVAL")
+        self.assertEqual(step1_state["batch_done"], 1)
+
+    async def test_retry_resets_stage4_and_downstream_outputs_when_embedding_profile_changes(self):
+        dataset = self.create_dataset_with_jsonl("embedding-reset", ["alpha", "beta"])
+        run = self.store.create_run(
+            dataset["dataset_id"],
+            "paper_reproduce",
+            "embedding-reset-run",
+            {
+                "build_batch_size": 1,
+                "question_target_count": 2,
+                "question_batch_size": 1,
+                "response_batch_size": 1,
+                "answer_modes": ["hyper"],
+                "auto_continue": False,
+            },
+        )
+
+        self.store.update_stage(run["run_id"], "01_dataset_import", {"status": "SUCCESS"})
+        self.store.update_stage(run["run_id"], "02_normalization", {"status": "SUCCESS"})
+        self.store.update_stage(run["run_id"], "03_context_dedup", {"status": "SUCCESS"})
+        self.store.update_stage(
+            run["run_id"],
+            "04_knowledge_build",
+            {"status": "FAILED", "error_message": "Embedding dim mismatch"},
+        )
+        self.store.update_stage(
+            run["run_id"],
+            "05_question_generation",
+            {"status": "SUCCESS", "artifact_ids": ["05_questions.json"]},
+        )
+        self.store.update_run(run["run_id"], {"status": "FAILED", "current_stage": "04_knowledge_build"})
+
+        artifacts_dir = Path(run["paths"]["artifacts"])
+        unique_contexts_path = artifacts_dir / "03_unique_contexts.json"
+        unique_contexts_path.parent.mkdir(parents=True, exist_ok=True)
+        unique_contexts_path.write_text(json.dumps(["alpha", "beta"]), encoding="utf-8")
+        questions_path = artifacts_dir / "05_questions.json"
+        questions_path.parent.mkdir(parents=True, exist_ok=True)
+        questions_path.write_text('["stale question"]\n', encoding="utf-8")
+
+        working_dir = Path(run["paths"]["root"]) / "hyperrag_workdir"
+        working_dir.mkdir(parents=True, exist_ok=True)
+        (working_dir / "embedding_profile.json").write_text(
+            json.dumps(
+                {
+                    "embedding_model": "text-embedding-3-small",
+                    "embedding_dim": 1536,
+                    "base_url": "https://api.openai.com/v1",
+                }
+            ),
+            encoding="utf-8",
+        )
+        (working_dir / "vdb_chunks.json").write_text(
+            json.dumps({"embedding_dim": 1536, "data": [], "matrix": ""}),
+            encoding="utf-8",
+        )
+
+        await self.runner.start_run(run["run_id"], mode="auto")
+        await self.wait_for_run(run["run_id"])
+
+        run_state = self.store.get_run(run["run_id"])
+        step1_state = self.store.get_stage(run["run_id"], "04_knowledge_build")
+        step2_state = self.store.get_stage(run["run_id"], "05_question_generation")
+        profile = json.loads((working_dir / "embedding_profile.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(run_state["status"], "WAITING_APPROVAL")
+        self.assertEqual(step1_state["status"], "WAITING_APPROVAL")
+        self.assertEqual(step1_state["batch_done"], 1)
+        self.assertEqual(step2_state["status"], "PENDING")
+        self.assertEqual(step2_state["artifact_ids"], [])
+        self.assertFalse(questions_path.exists())
+        self.assertFalse((working_dir / "vdb_chunks.json").exists())
+        self.assertEqual(profile["embedding_dim"], 8)
+        self.assertTrue(
+            any("embedding profile changed" in log["message"] for log in run_state["logs"])
+        )
+
+    async def test_continue_all_reaches_success_after_eval_and_summary(self):
+        dataset = self.create_dataset_with_jsonl("full-pipeline", ["alpha"])
+        run = self.store.create_run(
+            dataset["dataset_id"],
+            "paper_reproduce",
+            "full-pipeline-run",
+            {
+                "build_batch_size": 1,
+                "question_target_count": 3,
+                "question_batch_size": 1,
+                "response_batch_size": 1,
+                "answer_modes": ["hyper", "naive"],
+                "question_stage": 1,
+                "auto_continue": False,
+                "eval_batch_size": 2,
+            },
+        )
+
+        await self.runner.start_run(run["run_id"], mode="auto")
+        await self.wait_for_run(run["run_id"])
+        await self.runner.continue_all(run["run_id"])
+        await self.wait_for_run(run["run_id"])
+        await self.runner.continue_all(run["run_id"])
+        await self.wait_for_run(run["run_id"])
+        await self.runner.continue_all(run["run_id"])
+        await self.wait_for_run(run["run_id"])
+        await self.runner.continue_all(run["run_id"])
+        await self.wait_for_run(run["run_id"])
+
+        run_state = self.store.get_run(run["run_id"])
+        step2_state = self.store.get_stage(run["run_id"], "05_question_generation")
+        step3_state = self.store.get_stage(run["run_id"], "06_answer_generation")
+        step7_state = self.store.get_stage(run["run_id"], "07_scoring_evaluation")
+        step8_state = self.store.get_stage(run["run_id"], "08_selection_evaluation")
+        step9_state = self.store.get_stage(run["run_id"], "09_result_summary")
+
+        self.assertEqual(step2_state["status"], "SUCCESS")
+        self.assertEqual(step2_state["batch_done"], 3)
+        self.assertEqual(step3_state["status"], "SUCCESS")
+        self.assertEqual(step3_state["batch_done"], 6)
+        self.assertEqual(step7_state["status"], "SUCCESS")
+        self.assertEqual(step8_state["status"], "SUCCESS")
+        self.assertEqual(step9_state["status"], "SUCCESS")
+        self.assertEqual(run_state["status"], "SUCCESS")
+        self.assertIsNone(run_state["current_stage"])
+        artifact_names = {artifact["name"] for artifact in run_state["artifacts"]}
+        self.assertIn("07_scoring_summary.json", artifact_names)
+        self.assertIn("08_selection_summary.json", artifact_names)
+        self.assertIn("09_run_summary.json", artifact_names)
+
+
+if __name__ == "__main__":
+    unittest.main()

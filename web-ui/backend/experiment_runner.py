@@ -1,0 +1,2923 @@
+import asyncio
+import inspect
+import json
+import logging
+import math
+import re
+import shutil
+from copy import deepcopy
+from itertools import combinations
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Awaitable, Callable, Dict, List, Optional
+
+from hyperrag import HyperRAG, QueryParam
+from hyperrag.utils import EmbeddingFunc
+
+from experiment_store import ExperimentStore
+from logging_context import scoped_logging_context
+
+logger = logging.getLogger(__name__)
+
+
+QUESTION_PROMPTS = {
+    1: """
+You are a professional teacher, and you are now asked to design a question that meets the requirements based on the reference.
+################
+Reference:
+Given the following fragment of a data set:
+{context}
+################
+Requirements:
+1. This question should be of the question-and-answer (QA) type, and no answer is required.
+2. This question mainly tests the details of the information and knowledge in the reference. Avoid general and macro question.
+3. The question must not include any conjunctions such as "specifically", "particularly", "and", "or", "and how", "and what" or similar phrases that imply additional inquiries.
+4. The question must focus on a single aspect or detail from the reference, avoiding the combination of multiple inquiries.
+5. Please design question from the professional perspective and domain factors covered by the reference.
+6. This question need to be meaningful and difficult, avoiding overly simplistic inquiries.
+7. This question should be based on the complete context, so that the respondent knows what you are asking and doesn't get confused.
+8. State the question directly in a single sentence, without statements like "How in this reference?" or "What about this data set?" or "as described in the reference."
+################
+Output the content of question in the following structure:
+{{
+    "Question": [question description]
+}}
+""",
+    2: """
+You are a professional teacher, and your task is to design a single question that contains two interconnected sub-questions, demonstrating a progressive relationship based on the reference.
+################
+Reference:
+Given the following fragment of a data set:
+{context}
+################
+Requirements:
+1. This question should be of the question-and-answer (QA) type, and no answer is required.
+2. The question must include two sub-questions connected by transitional phrases such as "and" or "specifically," indicating progression.
+3. Focus on testing the details of the information and knowledge in the reference. Avoid general and macro questions.
+4. Design the question from a professional perspective, considering the domain factors covered by the reference.
+5. Ensure the question is meaningful and challenging, avoiding trivial inquiries.
+6. The question should be based on the complete context, ensuring clarity for the respondent.
+7. State the question directly in a single sentence, without introductory phrases like "How in this reference?" or "What about this data set?".
+################
+Output the content of the question in the following structure:
+{{
+    "Question": [question description]
+}}
+""",
+    3: """
+You are a professional teacher, and your task is to design a single question that contains three interconnected sub-questions, demonstrating a progressive relationship based on the reference.
+################
+Reference:
+Given the following fragment of a data set:
+{context}
+################
+Requirements:
+1. This question should be of the question-and-answer (QA) type, and no answer is required.
+2. The question must include three sub-questions connected by transitional phrases such as "and" or "specifically," indicating progression.
+3. Focus on testing the details of the information and knowledge in the reference. Avoid general and macro questions.
+4. Design the question from a professional perspective, considering the domain factors covered by the reference.
+5. Ensure the question is meaningful and challenging, avoiding trivial inquiries.
+6. The question should be based on the complete context, ensuring clarity for the respondent.
+7. State the question directly in a single sentence, without introductory phrases like "How in this reference?" or "What about this data set?".
+################
+Output the content of the question in the following structure:
+{{
+    "Question": [question description]
+}}
+""",
+}
+
+SCORING_CRITERIA = [
+    "Comprehensiveness",
+    "Diversity",
+    "Empowerment",
+    "Logical",
+    "Readability",
+]
+
+SELECTION_CRITERIA = [
+    "Comprehensiveness",
+    "Empowerment",
+    "Accuracy",
+    "Relevance",
+    "Coherence",
+    "Clarity",
+    "Logical",
+    "Flexibility",
+]
+
+SCORING_PROMPT = """
+You are an evaluator for RAG experiment answers.
+
+Please score the answer using the reference document and the question.
+Score each criterion from 0 to 100, and provide a short explanation and a level from 1 to 5.
+
+Criteria:
+- Comprehensiveness
+- Diversity
+- Empowerment
+- Logical
+- Readability
+
+Question:
+{question}
+
+Reference:
+{reference}
+
+Answer:
+{answer}
+
+Return valid JSON only in this shape:
+{{
+  "Comprehensiveness": {{"Explanation": "...", "Level": 1, "Score": 0}},
+  "Diversity": {{"Explanation": "...", "Level": 1, "Score": 0}},
+  "Empowerment": {{"Explanation": "...", "Level": 1, "Score": 0}},
+  "Logical": {{"Explanation": "...", "Level": 1, "Score": 0}},
+  "Readability": {{"Explanation": "...", "Level": 1, "Score": 0}}
+}}
+"""
+
+SELECTION_PROMPT = """
+You are an evaluator comparing two RAG answers for the same question.
+
+Please decide which answer is better for each criterion, and provide a short explanation.
+The winner must be exactly one of: "Answer 1", "Answer 2", or "Tie".
+
+Criteria:
+- Comprehensiveness
+- Empowerment
+- Accuracy
+- Relevance
+- Coherence
+- Clarity
+- Logical
+- Flexibility
+
+Question:
+{question}
+
+Answer 1:
+{answer_a}
+
+Answer 2:
+{answer_b}
+
+Return valid JSON only in this shape:
+{{
+  "Comprehensiveness": {{"Winner": "Answer 1", "Explanation": "..."}},
+  "Empowerment": {{"Winner": "Answer 1", "Explanation": "..."}},
+  "Accuracy": {{"Winner": "Answer 1", "Explanation": "..."}},
+  "Relevance": {{"Winner": "Answer 1", "Explanation": "..."}},
+  "Coherence": {{"Winner": "Answer 1", "Explanation": "..."}},
+  "Clarity": {{"Winner": "Answer 1", "Explanation": "..."}},
+  "Logical": {{"Winner": "Answer 1", "Explanation": "..."}},
+  "Flexibility": {{"Winner": "Answer 1", "Explanation": "..."}},
+  "Overall Winner": "Answer 1"
+}}
+"""
+
+
+def _now_iso() -> str:
+    return datetime.now().astimezone().isoformat()
+
+
+def _elapsed_ms(started_at: Optional[str]) -> int:
+    if not started_at:
+        return 0
+    try:
+        started = datetime.fromisoformat(started_at)
+    except ValueError:
+        return 0
+    return max(int((datetime.now().astimezone() - started).total_seconds() * 1000), 0)
+
+
+def _read_json(path: Path, default: Any = None) -> Any:
+    if not path.exists():
+        return default
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _write_json(path: Path, data: Any):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+
+
+def _normalize_prompt_bundle(payload: Any) -> Dict[str, str]:
+    if not isinstance(payload, dict):
+        return {}
+    normalized = {}
+    for key, value in payload.items():
+        key_str = str(key).strip()
+        if not key_str:
+            continue
+        value_str = str(value or "")
+        if value_str:
+            normalized[key_str] = value_str
+    return normalized
+
+
+def _normalize_source_binding(payload: Any) -> Dict[str, Any]:
+    if not isinstance(payload, dict):
+        return {}
+    normalized: Dict[str, Any] = {}
+    prompt_profile = payload.get("prompt_profile")
+    if isinstance(prompt_profile, dict):
+        binding = {
+            "id": str(prompt_profile.get("id") or "").strip(),
+            "name": str(prompt_profile.get("name") or "").strip(),
+            "version": str(prompt_profile.get("version") or "").strip(),
+            "target_family": str(prompt_profile.get("target_family") or "").strip(),
+        }
+        binding = {key: value for key, value in binding.items() if value}
+        if binding:
+            normalized["prompt_profile"] = binding
+    return normalized
+
+
+def _extract_json_payload(raw_text: str) -> Dict[str, Any]:
+    if not raw_text:
+        return {}
+
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+
+    try:
+        payload = json.loads(cleaned)
+        return payload if isinstance(payload, dict) else {}
+    except json.JSONDecodeError:
+        pass
+
+    match = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
+    if not match:
+        return {}
+
+    try:
+        payload = json.loads(match.group(0))
+        return payload if isinstance(payload, dict) else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+def _coerce_int(value: Any, *, default: int = 0, minimum: Optional[int] = None, maximum: Optional[int] = None) -> int:
+    if isinstance(value, (int, float)):
+        number = int(round(value))
+    else:
+        match = re.search(r"-?\d+(?:\.\d+)?", str(value or ""))
+        if not match:
+            return default
+        number = int(float(match.group(0)))
+
+    if minimum is not None:
+        number = max(number, minimum)
+    if maximum is not None:
+        number = min(number, maximum)
+    return number
+
+
+def _coerce_float(
+    value: Any,
+    *,
+    default: float = 0.0,
+    minimum: Optional[float] = None,
+    maximum: Optional[float] = None,
+) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+
+    if minimum is not None:
+        number = max(number, minimum)
+    if maximum is not None:
+        number = min(number, maximum)
+    return number
+
+
+def _coerce_bool(value: Any, *, default: bool = False) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    if isinstance(value, (int, float)):
+        return bool(value)
+    normalized = str(value).strip().lower()
+    if normalized in {"1", "true", "yes", "y", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "n", "off"}:
+        return False
+    return default
+
+
+def _deep_merge_dict(base: Dict[str, Any], override: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    result = deepcopy(base)
+    if not isinstance(override, dict):
+        return result
+    for key, value in override.items():
+        if isinstance(result.get(key), dict) and isinstance(value, dict):
+            result[key] = _deep_merge_dict(result[key], value)
+        else:
+            result[key] = deepcopy(value)
+    return result
+
+
+def _answer_to_text(result: Any) -> str:
+    if isinstance(result, dict):
+        for key in ("response", "answer", "content", "result"):
+            value = result.get(key)
+            if value:
+                return str(value)
+        return json.dumps(result, ensure_ascii=False)
+    if result is None:
+        return ""
+    return str(result)
+
+
+class ExperimentRunner:
+    def __init__(
+        self,
+        store: ExperimentStore,
+        llm_func: Callable[..., Awaitable[str]],
+        embedding_func: Callable[..., Awaitable[Any]],
+        settings_loader: Callable[[], Dict[str, Any]],
+    ):
+        self.store = store
+        self.llm_func = llm_func
+        self.embedding_func = embedding_func
+        self.settings_loader = settings_loader
+        self.active_tasks: Dict[str, asyncio.Task] = {}
+        self.control_flags: Dict[str, Dict[str, Any]] = {}
+        self.store.recover_incomplete_runs()
+
+    def _default_runtime_settings(self) -> Dict[str, Any]:
+        settings = self.settings_loader() or {}
+        return {
+            "llm": {
+                "model_name": str(settings.get("modelName") or "gpt-4o-mini"),
+                "base_url": str(settings.get("baseUrl") or "https://api.openai.com/v1"),
+                "max_tokens": _coerce_int(settings.get("maxTokens"), default=2000, minimum=1),
+                "temperature": _coerce_float(settings.get("temperature"), default=0.7, minimum=0.0, maximum=2.0),
+            },
+            "embedding": {
+                "model_name": str(settings.get("embeddingModel") or ""),
+                "base_url": str(settings.get("baseUrl") or "https://api.openai.com/v1"),
+                "embedding_dim": _coerce_int(settings.get("embeddingDim"), default=1536, minimum=1),
+            },
+        }
+
+    def _normalize_model_config(self, payload: Optional[Dict[str, Any]], defaults: Dict[str, Any]) -> Dict[str, Any]:
+        source = payload if isinstance(payload, dict) else {}
+        return {
+            "model_name": str(source.get("model_name") or source.get("modelName") or defaults.get("model_name") or ""),
+            "base_url": str(source.get("base_url") or source.get("baseUrl") or defaults.get("base_url") or ""),
+            "max_tokens": _coerce_int(
+                source.get("max_tokens", source.get("maxTokens")),
+                default=_coerce_int(defaults.get("max_tokens"), default=2000, minimum=1),
+                minimum=1,
+            ),
+            "temperature": _coerce_float(
+                source.get("temperature"),
+                default=_coerce_float(defaults.get("temperature"), default=0.7, minimum=0.0, maximum=2.0),
+                minimum=0.0,
+                maximum=2.0,
+            ),
+        }
+
+    def _normalize_embedding_config(self, payload: Optional[Dict[str, Any]], defaults: Dict[str, Any]) -> Dict[str, Any]:
+        source = payload if isinstance(payload, dict) else {}
+        return {
+            "model_name": str(source.get("model_name") or source.get("modelName") or defaults.get("model_name") or ""),
+            "base_url": str(source.get("base_url") or source.get("baseUrl") or defaults.get("base_url") or ""),
+            "embedding_dim": _coerce_int(
+                source.get("embedding_dim", source.get("embeddingDim")),
+                default=_coerce_int(defaults.get("embedding_dim"), default=1536, minimum=1),
+                minimum=1,
+            ),
+        }
+
+    def _default_stage_configs(self, runtime_settings: Dict[str, Any]) -> Dict[str, Any]:
+        llm_model = deepcopy(runtime_settings.get("llm", {}))
+        embedding_model = deepcopy(runtime_settings.get("embedding", {}))
+        return {
+            "01_dataset_import": {
+                "params": {},
+            },
+            "02_normalization": {
+                "params": {},
+            },
+            "03_context_dedup": {
+                "params": {},
+            },
+            "04_knowledge_build": {
+                "params": {
+                    "batch_size": 10,
+                    "chunk_token_size": 1200,
+                    "chunk_overlap_token_size": 100,
+                },
+                "model": deepcopy(llm_model),
+                "embedding": deepcopy(embedding_model),
+                "prompt_bundle": {},
+                "source_binding": {},
+            },
+            "05_question_generation": {
+                "params": {
+                    "question_stage": 2,
+                    "question_target_count": 20,
+                    "batch_size": 5,
+                    "reference_window_size": 3,
+                },
+                "model": deepcopy(llm_model),
+                "prompt_template": QUESTION_PROMPTS[2],
+                "source_binding": {},
+            },
+            "06_answer_generation": {
+                "params": {
+                    "batch_size": 5,
+                    "answer_modes": ["hyper", "naive"],
+                },
+                "model": deepcopy(llm_model),
+                "query": {
+                    "top_k": 60,
+                    "max_token_for_text_unit": 1600,
+                    "max_token_for_entity_context": 300,
+                    "max_token_for_relation_context": 1600,
+                    "only_need_context": False,
+                    "response_type": "Multiple Paragraphs",
+                },
+                "prompt_bundle": {},
+                "source_binding": {},
+            },
+            "07_scoring_evaluation": {
+                "params": {
+                    "batch_size": 5,
+                },
+                "model": deepcopy(llm_model),
+                "prompt_template": SCORING_PROMPT,
+                "source_binding": {},
+            },
+            "08_selection_evaluation": {
+                "params": {
+                    "batch_size": 5,
+                },
+                "model": deepcopy(llm_model),
+                "prompt_template": SELECTION_PROMPT,
+                "source_binding": {},
+            },
+            "09_result_summary": {
+                "params": {},
+            },
+        }
+
+    def _normalize_stage_config(
+        self,
+        stage_id: str,
+        payload: Optional[Dict[str, Any]],
+        defaults: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        source = payload if isinstance(payload, dict) else {}
+
+        if stage_id in {"01_dataset_import", "02_normalization", "03_context_dedup", "09_result_summary"}:
+            return {
+                "params": {},
+            }
+
+        if stage_id == "04_knowledge_build":
+            return {
+                "params": {
+                    "batch_size": _coerce_int(
+                        (source.get("params") or {}).get("batch_size"),
+                        default=defaults["params"]["batch_size"],
+                        minimum=1,
+                    ),
+                    "chunk_token_size": _coerce_int(
+                        (source.get("params") or {}).get("chunk_token_size"),
+                        default=defaults["params"]["chunk_token_size"],
+                        minimum=50,
+                    ),
+                    "chunk_overlap_token_size": _coerce_int(
+                        (source.get("params") or {}).get("chunk_overlap_token_size"),
+                        default=defaults["params"]["chunk_overlap_token_size"],
+                        minimum=0,
+                    ),
+                },
+                "model": self._normalize_model_config(source.get("model"), defaults["model"]),
+                "embedding": self._normalize_embedding_config(source.get("embedding"), defaults["embedding"]),
+                "prompt_bundle": _normalize_prompt_bundle(source.get("prompt_bundle", defaults.get("prompt_bundle"))),
+                "source_binding": _normalize_source_binding(source.get("source_binding", defaults.get("source_binding"))),
+            }
+
+        if stage_id == "05_question_generation":
+            question_stage = _coerce_int(
+                (source.get("params") or {}).get("question_stage"),
+                default=defaults["params"]["question_stage"],
+                minimum=1,
+                maximum=3,
+            )
+            return {
+                "params": {
+                    "question_stage": question_stage,
+                    "question_target_count": _coerce_int(
+                        (source.get("params") or {}).get("question_target_count"),
+                        default=defaults["params"]["question_target_count"],
+                        minimum=1,
+                    ),
+                    "batch_size": _coerce_int(
+                        (source.get("params") or {}).get("batch_size"),
+                        default=defaults["params"]["batch_size"],
+                        minimum=1,
+                    ),
+                    "reference_window_size": _coerce_int(
+                        (source.get("params") or {}).get("reference_window_size"),
+                        default=defaults["params"]["reference_window_size"],
+                        minimum=1,
+                    ),
+                },
+                "model": self._normalize_model_config(source.get("model"), defaults["model"]),
+                "prompt_template": str(source.get("prompt_template") or defaults["prompt_template"]).rstrip() or defaults["prompt_template"],
+                "source_binding": _normalize_source_binding(source.get("source_binding", defaults.get("source_binding"))),
+            }
+
+        if stage_id == "06_answer_generation":
+            raw_answer_modes = (source.get("params") or {}).get("answer_modes")
+            if not isinstance(raw_answer_modes, list):
+                raw_answer_modes = defaults["params"]["answer_modes"]
+            answer_modes = [str(item).strip() for item in raw_answer_modes if str(item).strip()]
+            if not answer_modes:
+                answer_modes = defaults["params"]["answer_modes"]
+            return {
+                "params": {
+                    "batch_size": _coerce_int(
+                        (source.get("params") or {}).get("batch_size"),
+                        default=defaults["params"]["batch_size"],
+                        minimum=1,
+                    ),
+                    "answer_modes": answer_modes,
+                },
+                "model": self._normalize_model_config(source.get("model"), defaults["model"]),
+                "query": {
+                    "top_k": _coerce_int(
+                        (source.get("query") or {}).get("top_k"),
+                        default=defaults["query"]["top_k"],
+                        minimum=1,
+                    ),
+                    "max_token_for_text_unit": _coerce_int(
+                        (source.get("query") or {}).get("max_token_for_text_unit"),
+                        default=defaults["query"]["max_token_for_text_unit"],
+                        minimum=1,
+                    ),
+                    "max_token_for_entity_context": _coerce_int(
+                        (source.get("query") or {}).get("max_token_for_entity_context"),
+                        default=defaults["query"]["max_token_for_entity_context"],
+                        minimum=1,
+                    ),
+                    "max_token_for_relation_context": _coerce_int(
+                        (source.get("query") or {}).get("max_token_for_relation_context"),
+                        default=defaults["query"]["max_token_for_relation_context"],
+                        minimum=1,
+                    ),
+                    "only_need_context": _coerce_bool(
+                        (source.get("query") or {}).get("only_need_context"),
+                        default=defaults["query"]["only_need_context"],
+                    ),
+                    "response_type": str(
+                        (source.get("query") or {}).get("response_type") or defaults["query"]["response_type"]
+                    ),
+                },
+                "prompt_bundle": _normalize_prompt_bundle(source.get("prompt_bundle", defaults.get("prompt_bundle"))),
+                "source_binding": _normalize_source_binding(source.get("source_binding", defaults.get("source_binding"))),
+            }
+
+        if stage_id in {"07_scoring_evaluation", "08_selection_evaluation"}:
+            return {
+                "params": {
+                    "batch_size": _coerce_int(
+                        (source.get("params") or {}).get("batch_size"),
+                        default=defaults["params"]["batch_size"],
+                        minimum=1,
+                    ),
+                },
+                "model": self._normalize_model_config(source.get("model"), defaults["model"]),
+                "prompt_template": str(source.get("prompt_template") or defaults["prompt_template"]).rstrip() or defaults["prompt_template"],
+                "source_binding": _normalize_source_binding(source.get("source_binding", defaults.get("source_binding"))),
+            }
+
+        return deepcopy(defaults)
+
+    def _sync_legacy_config_fields(self, snapshot: Dict[str, Any]) -> Dict[str, Any]:
+        stage_configs = snapshot.get("stage_configs", {})
+        build_config = stage_configs.get("04_knowledge_build", {})
+        question_config = stage_configs.get("05_question_generation", {})
+        answer_config = stage_configs.get("06_answer_generation", {})
+        scoring_config = stage_configs.get("07_scoring_evaluation", {})
+
+        snapshot["build_batch_size"] = ((build_config.get("params") or {}).get("batch_size")) or 10
+        snapshot["chunk_size"] = ((build_config.get("params") or {}).get("chunk_token_size")) or 1200
+        snapshot["chunk_overlap"] = ((build_config.get("params") or {}).get("chunk_overlap_token_size")) or 100
+        snapshot["question_stage"] = ((question_config.get("params") or {}).get("question_stage")) or 2
+        snapshot["question_target_count"] = ((question_config.get("params") or {}).get("question_target_count")) or 20
+        snapshot["question_batch_size"] = ((question_config.get("params") or {}).get("batch_size")) or 5
+        snapshot["response_batch_size"] = ((answer_config.get("params") or {}).get("batch_size")) or 5
+        snapshot["answer_modes"] = ((answer_config.get("params") or {}).get("answer_modes")) or ["hyper", "naive"]
+        snapshot["eval_batch_size"] = ((scoring_config.get("params") or {}).get("batch_size")) or 5
+        snapshot["auto_continue"] = _coerce_bool(snapshot.get("auto_continue"), default=False)
+        return snapshot
+
+    def _build_effective_config_snapshot(self, raw_snapshot: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        snapshot = deepcopy(raw_snapshot or {})
+        runtime_defaults = self._default_runtime_settings()
+        runtime_source = snapshot.get("runtime_settings") if isinstance(snapshot.get("runtime_settings"), dict) else {}
+        runtime_settings = {
+            "llm": self._normalize_model_config((runtime_source or {}).get("llm"), runtime_defaults["llm"]),
+            "embedding": self._normalize_embedding_config((runtime_source or {}).get("embedding"), runtime_defaults["embedding"]),
+        }
+
+        stage_defaults = self._default_stage_configs(runtime_settings)
+        stage_sources = snapshot.get("stage_configs") if isinstance(snapshot.get("stage_configs"), dict) else {}
+        stage_configs: Dict[str, Any] = {}
+        for stage_id, defaults in stage_defaults.items():
+            stage_configs[stage_id] = self._normalize_stage_config(stage_id, stage_sources.get(stage_id), defaults)
+
+        build_params = stage_configs["04_knowledge_build"]["params"]
+        question_params = stage_configs["05_question_generation"]["params"]
+        answer_params = stage_configs["06_answer_generation"]["params"]
+        answer_query = stage_configs["06_answer_generation"]["query"]
+        scoring_params = stage_configs["07_scoring_evaluation"]["params"]
+        selection_params = stage_configs["08_selection_evaluation"]["params"]
+
+        build_params["batch_size"] = _coerce_int(snapshot.get("build_batch_size"), default=build_params["batch_size"], minimum=1)
+        build_params["chunk_token_size"] = _coerce_int(snapshot.get("chunk_size"), default=build_params["chunk_token_size"], minimum=50)
+        build_params["chunk_overlap_token_size"] = _coerce_int(snapshot.get("chunk_overlap"), default=build_params["chunk_overlap_token_size"], minimum=0)
+        question_params["question_stage"] = _coerce_int(snapshot.get("question_stage"), default=question_params["question_stage"], minimum=1, maximum=3)
+        question_params["question_target_count"] = _coerce_int(snapshot.get("question_target_count"), default=question_params["question_target_count"], minimum=1)
+        question_params["batch_size"] = _coerce_int(snapshot.get("question_batch_size"), default=question_params["batch_size"], minimum=1)
+        answer_params["batch_size"] = _coerce_int(snapshot.get("response_batch_size"), default=answer_params["batch_size"], minimum=1)
+        if isinstance(snapshot.get("answer_modes"), list):
+            normalized_modes = [str(item).strip() for item in snapshot.get("answer_modes", []) if str(item).strip()]
+            if normalized_modes:
+                answer_params["answer_modes"] = normalized_modes
+        scoring_params["batch_size"] = _coerce_int(snapshot.get("eval_batch_size"), default=scoring_params["batch_size"], minimum=1)
+        selection_params["batch_size"] = _coerce_int(snapshot.get("eval_batch_size"), default=selection_params["batch_size"], minimum=1)
+
+        if snapshot.get("top_k") is not None:
+            answer_query["top_k"] = _coerce_int(snapshot.get("top_k"), default=answer_query["top_k"], minimum=1)
+        if snapshot.get("max_token_for_text_unit") is not None:
+            answer_query["max_token_for_text_unit"] = _coerce_int(
+                snapshot.get("max_token_for_text_unit"),
+                default=answer_query["max_token_for_text_unit"],
+                minimum=1,
+            )
+        if snapshot.get("max_token_for_entity_context") is not None:
+            answer_query["max_token_for_entity_context"] = _coerce_int(
+                snapshot.get("max_token_for_entity_context"),
+                default=answer_query["max_token_for_entity_context"],
+                minimum=1,
+            )
+        if snapshot.get("max_token_for_relation_context") is not None:
+            answer_query["max_token_for_relation_context"] = _coerce_int(
+                snapshot.get("max_token_for_relation_context"),
+                default=answer_query["max_token_for_relation_context"],
+                minimum=1,
+            )
+        if snapshot.get("only_need_context") is not None:
+            answer_query["only_need_context"] = _coerce_bool(
+                snapshot.get("only_need_context"),
+                default=answer_query["only_need_context"],
+            )
+        if snapshot.get("response_type"):
+            answer_query["response_type"] = str(snapshot.get("response_type"))
+
+        snapshot["config_version"] = 2
+        snapshot["runtime_settings"] = runtime_settings
+        snapshot["stage_configs"] = stage_configs
+        snapshot = self._sync_legacy_config_fields(snapshot)
+        return snapshot
+
+    def _run_prompt_artifact_names(self) -> Dict[str, str]:
+        return {
+            "05_question_generation": "00_prompt_05_question_generation.txt",
+            "07_scoring_evaluation": "00_prompt_07_scoring_evaluation.txt",
+            "08_selection_evaluation": "00_prompt_08_selection_evaluation.txt",
+        }
+
+    def _persist_run_configuration_artifacts(self, run: Dict[str, Any]):
+        snapshot = run.get("config_snapshot") or {}
+        artifacts_dir = Path(run["paths"]["artifacts"])
+        artifacts_dir.mkdir(parents=True, exist_ok=True)
+
+        effective_config_payload = {
+            "run_id": run["run_id"],
+            "run_name": run.get("name"),
+            "template_id": run.get("template_id"),
+            "template_name": run.get("template_name"),
+            "config_version": snapshot.get("config_version", 2),
+            "auto_continue": snapshot.get("auto_continue", False),
+            "runtime_settings": snapshot.get("runtime_settings", {}),
+            "stage_configs": snapshot.get("stage_configs", {}),
+        }
+        (artifacts_dir / "00_effective_run_config.json").write_text(
+            json.dumps(effective_config_payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+        stage_configs = snapshot.get("stage_configs", {})
+        for stage_id, artifact_name in self._run_prompt_artifact_names().items():
+            prompt_text = ((stage_configs.get(stage_id) or {}).get("prompt_template") or "").rstrip()
+            artifact_path = artifacts_dir / artifact_name
+            if prompt_text:
+                artifact_path.write_text(prompt_text + "\n", encoding="utf-8")
+            elif artifact_path.exists():
+                artifact_path.unlink()
+
+    def ensure_run_configuration(self, run_id: str) -> Dict[str, Any]:
+        run = self.store.get_run(run_id)
+        if run is None:
+            raise ValueError(f"Run '{run_id}' does not exist")
+        effective_snapshot = self._build_effective_config_snapshot(run.get("config_snapshot"))
+        if run.get("config_snapshot") != effective_snapshot:
+            self.store.update_run(run_id, {"config_snapshot": effective_snapshot})
+            run = self.store.get_run(run_id) or run
+        else:
+            run["config_snapshot"] = effective_snapshot
+        self._persist_run_configuration_artifacts(run)
+        return self.store.get_run(run_id) or run
+
+    def _stage_config_edit_scope(self, run: Dict[str, Any], stage: Dict[str, Any]) -> Dict[str, Any]:
+        stage_status = stage.get("status")
+        stage_id = stage.get("stage_id")
+        if run.get("status") == "RUNNING":
+            return {"editable": False, "scope": "locked", "lock_reason": "运行执行中，阶段配置已锁定"}
+        if stage_status == "PENDING":
+            return {"editable": True, "scope": "full", "lock_reason": ""}
+        if stage_status in {"WAITING_APPROVAL", "PAUSED"}:
+            if stage_id == "04_knowledge_build":
+                return {
+                    "editable": False,
+                    "scope": "locked",
+                    "lock_reason": "知识库构建已开始，chunk、embedding 与批次参数修改需要从该阶段重跑",
+                }
+            if stage_id in {"05_question_generation", "07_scoring_evaluation", "08_selection_evaluation"}:
+                return {
+                    "editable": True,
+                    "scope": "limited",
+                    "lock_reason": "当前阶段已开始，仅允许调整后续批次使用的 Prompt 与模型参数",
+                }
+            if stage_id == "06_answer_generation":
+                return {
+                    "editable": True,
+                    "scope": "limited",
+                    "lock_reason": "当前阶段已开始，仅允许调整后续批次使用的模型与检索参数",
+                }
+        return {
+            "editable": False,
+            "scope": "locked",
+            "lock_reason": "阶段已完成或失败，若需修改请从该阶段重跑",
+        }
+
+    def _decorate_run(self, run: Dict[str, Any]) -> Dict[str, Any]:
+        decorated = deepcopy(run)
+        snapshot = decorated.get("config_snapshot") or {}
+        decorated["resolved_runtime_settings"] = snapshot.get("runtime_settings", {})
+        decorated["resolved_stage_configs"] = snapshot.get("stage_configs", {})
+        for stage in decorated.get("stages", []):
+            stage_config = deepcopy((snapshot.get("stage_configs") or {}).get(stage["stage_id"], {"params": {}}))
+            edit_state = self._stage_config_edit_scope(decorated, stage)
+            stage["config"] = stage_config
+            stage["config_editable"] = edit_state["editable"]
+            stage["config_edit_scope"] = edit_state["scope"]
+            stage["config_lock_reason"] = edit_state["lock_reason"]
+        return decorated
+
+    def get_run_detail(self, run_id: str) -> Dict[str, Any]:
+        run = self.ensure_run_configuration(run_id)
+        return self._decorate_run(run)
+
+    def list_runs_with_config(self) -> List[Dict[str, Any]]:
+        runs = []
+        for run in self.store.list_runs():
+            try:
+                enriched = self.ensure_run_configuration(run["run_id"])
+                enriched = self._decorate_run(enriched)
+            except Exception:
+                enriched = run
+            runs.append(enriched)
+        return runs
+
+    def update_stage_configuration(self, run_id: str, stage_id: str, updates: Dict[str, Any]) -> Dict[str, Any]:
+        run = self.ensure_run_configuration(run_id)
+        stage = next((item for item in run.get("stages", []) if item["stage_id"] == stage_id), None)
+        if stage is None:
+            raise ValueError(f"Stage '{stage_id}' does not exist in run '{run_id}'")
+
+        edit_state = self._stage_config_edit_scope(run, stage)
+        if not edit_state["editable"]:
+            raise ValueError(edit_state["lock_reason"] or "Stage config is locked")
+
+        snapshot = deepcopy(run.get("config_snapshot") or {})
+        stage_configs = deepcopy(snapshot.get("stage_configs") or {})
+        current_stage_config = deepcopy(stage_configs.get(stage_id) or {})
+        merged_stage_config = _deep_merge_dict(current_stage_config, updates if isinstance(updates, dict) else {})
+
+        if edit_state["scope"] == "limited":
+            allowed_top_level = {
+                "05_question_generation": {"prompt_template", "model", "source_binding"},
+                "06_answer_generation": {"model", "query", "prompt_bundle", "source_binding"},
+                "07_scoring_evaluation": {"prompt_template", "model", "source_binding"},
+                "08_selection_evaluation": {"prompt_template", "model", "source_binding"},
+            }.get(stage_id, set())
+            changed_sections = {
+                key
+                for key in set(current_stage_config.keys()).union(merged_stage_config.keys())
+                if current_stage_config.get(key) != merged_stage_config.get(key)
+            }
+            disallowed = sorted(section for section in changed_sections if section not in allowed_top_level)
+            if disallowed:
+                raise ValueError(
+                    f"Stage '{stage_id}' 已开始执行，仅允许修改 {sorted(allowed_top_level)}，当前变更包含 {disallowed}"
+                )
+
+        defaults = self._default_stage_configs((snapshot.get("runtime_settings") or self._default_runtime_settings()))
+        normalized_stage_config = self._normalize_stage_config(stage_id, merged_stage_config, defaults.get(stage_id, {"params": {}}))
+        stage_configs[stage_id] = normalized_stage_config
+        snapshot["stage_configs"] = stage_configs
+        snapshot = self._sync_legacy_config_fields(snapshot)
+        self.store.update_run(run_id, {"config_snapshot": snapshot})
+        refreshed_run = self.ensure_run_configuration(run_id)
+        self.store.append_run_log(
+            run_id,
+            f"Stage config updated: {stage_id}",
+            level="INFO",
+            stage_id=stage_id,
+            extra={"edit_scope": edit_state["scope"]},
+        )
+        self._backend_log(
+            logging.INFO,
+            f"Stage config updated with scope={edit_state['scope']}",
+            run_id=run_id,
+            stage_id=stage_id,
+        )
+        return self._decorate_run(refreshed_run)
+
+    def _backend_log(
+        self,
+        level: int,
+        message: str,
+        *,
+        run_id: Optional[str] = None,
+        stage_id: Optional[str] = None,
+    ):
+        prefix_parts = []
+        if run_id:
+            prefix_parts.append(f"run={run_id}")
+        if stage_id:
+            prefix_parts.append(f"stage={stage_id}")
+        prefix = f"[{' '.join(prefix_parts)}] " if prefix_parts else ""
+        logger.log(
+            level,
+            f"{prefix}{message}",
+            extra={
+                "run_id": run_id,
+                "stage_id": stage_id,
+            },
+        )
+
+    def _validate_run_start(self, run: Dict[str, Any]) -> Dict[str, Any]:
+        dataset = self.store.get_dataset(run["dataset_id"])
+        stage_id = run.get("current_stage") or "01_dataset_import"
+        if dataset is None:
+            message = f"Dataset '{run['dataset_id']}' does not exist"
+            self.store.append_run_log(run["run_id"], message, level="ERROR", stage_id=stage_id)
+            self._backend_log(logging.ERROR, message, run_id=run["run_id"], stage_id=stage_id)
+            raise ValueError(message)
+
+        files = dataset.get("files", [])
+        if not files:
+            message = "Dataset has no uploaded files. Please upload files before starting the run"
+            self.store.append_run_log(
+                run["run_id"],
+                message,
+                level="WARNING",
+                stage_id=stage_id,
+                extra={"dataset_id": dataset["dataset_id"], "file_count": dataset.get("file_count", 0)},
+            )
+            self._backend_log(
+                logging.WARNING,
+                f"Run preflight blocked because dataset has no files: dataset_id={dataset['dataset_id']}",
+                run_id=run["run_id"],
+                stage_id=stage_id,
+            )
+            raise ValueError(message)
+
+        missing_files = [file_info["path"] for file_info in files if not Path(file_info["path"]).exists()]
+        if missing_files:
+            message = f"Dataset files are missing on disk: {', '.join(missing_files[:3])}"
+            self.store.append_run_log(
+                run["run_id"],
+                message,
+                level="ERROR",
+                stage_id=stage_id,
+                extra={"missing_file_count": len(missing_files)},
+            )
+            self._backend_log(logging.ERROR, message, run_id=run["run_id"], stage_id=stage_id)
+            raise ValueError(message)
+
+        self._backend_log(
+            logging.INFO,
+            (
+                f"Run preflight passed: dataset_id={dataset['dataset_id']} "
+                f"file_count={len(files)} source_type={dataset.get('source_type')}"
+            ),
+            run_id=run["run_id"],
+            stage_id=stage_id,
+        )
+        return dataset
+
+    async def start_run(self, run_id: str, mode: str = "auto") -> Dict[str, Any]:
+        if run_id in self.active_tasks and not self.active_tasks[run_id].done():
+            raise ValueError(f"Run '{run_id}' is already running")
+        active_run_id = next(
+            (
+                active_id
+                for active_id, task in self.active_tasks.items()
+                if active_id != run_id and not task.done()
+            ),
+            None,
+        )
+        if active_run_id is not None:
+            raise ValueError(
+                f"Run '{active_run_id}' is currently running. V1 only supports one heavy run at a time"
+            )
+        run = self.ensure_run_configuration(run_id)
+        dataset = self._validate_run_start(run)
+        run = self._reconcile_run_embedding_profile_before_start(run)
+
+        self.control_flags[run_id] = {
+            "pause_requested": False,
+            "mode": mode,
+        }
+        self._backend_log(
+            logging.INFO,
+            f"Scheduling run start with mode={mode} dataset_id={dataset['dataset_id']}",
+            run_id=run_id,
+            stage_id=run.get("current_stage"),
+        )
+        task = asyncio.create_task(self._run_pipeline(run_id))
+        self.active_tasks[run_id] = task
+        task.add_done_callback(lambda _: self.active_tasks.pop(run_id, None))
+        return self.store.get_run(run_id)
+
+    async def pause_run(self, run_id: str) -> Dict[str, Any]:
+        if run_id not in self.control_flags:
+            self.control_flags[run_id] = {"pause_requested": True, "mode": "auto"}
+        else:
+            self.control_flags[run_id]["pause_requested"] = True
+        self.store.append_run_log(run_id, "Pause requested by user", level="INFO")
+        self._backend_log(logging.INFO, "Pause requested by user", run_id=run_id)
+        return self.store.get_run(run_id)
+
+    async def continue_batch(self, run_id: str) -> Dict[str, Any]:
+        return await self.start_run(run_id, mode="single_batch")
+
+    async def continue_all(self, run_id: str) -> Dict[str, Any]:
+        return await self.start_run(run_id, mode="continue_all")
+
+    def _get_mode(self, run_id: str) -> str:
+        return self.control_flags.get(run_id, {}).get("mode", "auto")
+
+    def _pause_requested(self, run_id: str) -> bool:
+        return self.control_flags.get(run_id, {}).get("pause_requested", False)
+
+    def _stage_artifact_path(self, run: Dict[str, Any], artifact_name: str) -> Path:
+        return Path(run["paths"]["artifacts"]) / artifact_name
+
+    def _run_working_dir(self, run: Dict[str, Any]) -> Path:
+        return Path(run["paths"]["root"]) / "hyperrag_workdir"
+
+    def _run_embedding_profile_path(self, run: Dict[str, Any]) -> Path:
+        return self._run_working_dir(run) / "embedding_profile.json"
+
+    def _ensure_run_working_dir(self, run: Dict[str, Any], *, stage_id: Optional[str] = None) -> Path:
+        working_dir = self._run_working_dir(run)
+        working_dir.mkdir(parents=True, exist_ok=True)
+        self._backend_log(
+            logging.INFO,
+            f"Ensured HyperRAG working directory exists: {working_dir}",
+            run_id=run["run_id"],
+            stage_id=stage_id,
+        )
+        return working_dir
+
+    def _stage_config(self, run: Dict[str, Any], stage_id: str) -> Dict[str, Any]:
+        stage_configs = (run.get("config_snapshot") or {}).get("stage_configs") or {}
+        return deepcopy(stage_configs.get(stage_id) or {"params": {}})
+
+    def _stage_model_config(self, run: Dict[str, Any], stage_id: str) -> Dict[str, Any]:
+        runtime_settings = (run.get("config_snapshot") or {}).get("runtime_settings") or self._default_runtime_settings()
+        defaults = runtime_settings.get("llm") or self._default_runtime_settings()["llm"]
+        return self._normalize_model_config(self._stage_config(run, stage_id).get("model"), defaults)
+
+    def _stage_embedding_profile(self, run: Dict[str, Any], stage_id: str) -> Dict[str, Any]:
+        runtime_settings = (run.get("config_snapshot") or {}).get("runtime_settings") or self._default_runtime_settings()
+        defaults = runtime_settings.get("embedding") or self._default_runtime_settings()["embedding"]
+        embedding_config = self._normalize_embedding_config(self._stage_config(run, stage_id).get("embedding"), defaults)
+        return {
+            "embedding_model": embedding_config.get("model_name"),
+            "base_url": embedding_config.get("base_url"),
+            "embedding_dim": embedding_config.get("embedding_dim"),
+        }
+
+    def _answer_modes(self, run: Dict[str, Any]) -> List[str]:
+        params = (self._stage_config(run, "06_answer_generation").get("params") or {})
+        modes = [str(item).strip() for item in params.get("answer_modes", []) if str(item).strip()]
+        return modes or ["hyper"]
+
+    async def _call_stage_llm(
+        self,
+        run: Dict[str, Any],
+        stage_id: str,
+        prompt: str,
+        *,
+        system_prompt: Optional[str] = None,
+        history_messages: Optional[List[Dict[str, Any]]] = None,
+    ) -> str:
+        model_config = self._stage_model_config(run, stage_id)
+        return await self.llm_func(
+            prompt,
+            system_prompt=system_prompt,
+            history_messages=history_messages or [],
+            model_name=model_config.get("model_name"),
+            base_url=model_config.get("base_url"),
+            max_tokens=model_config.get("max_tokens"),
+            temperature=model_config.get("temperature"),
+        )
+
+    def _build_run_hyperrag(self, run: Dict[str, Any], *, stage_id: str, working_dir: Path) -> HyperRAG:
+        stage_config = self._stage_config(run, stage_id)
+        model_config = self._stage_model_config(run, stage_id)
+        params = stage_config.get("params") or {}
+        init_kwargs = {
+            "working_dir": working_dir,
+            "llm_model_func": lambda prompt, system_prompt=None, history_messages=[], **kwargs: self.llm_func(
+                prompt,
+                system_prompt=system_prompt,
+                history_messages=history_messages,
+                model_name=model_config.get("model_name"),
+                base_url=model_config.get("base_url"),
+                max_tokens=model_config.get("max_tokens"),
+                temperature=model_config.get("temperature"),
+                **kwargs,
+            ),
+            "embedding_func": self._build_run_embedding_func(run, stage_id=stage_id),
+            "chunk_token_size": _coerce_int(params.get("chunk_token_size"), default=1200, minimum=50),
+            "chunk_overlap_token_size": _coerce_int(params.get("chunk_overlap_token_size"), default=100, minimum=0),
+            "llm_model_max_token_size": _coerce_int(model_config.get("max_tokens"), default=32768, minimum=1),
+            "prompt_overrides": _normalize_prompt_bundle(stage_config.get("prompt_bundle")),
+        }
+        try:
+            signature = inspect.signature(HyperRAG.__init__)
+        except (TypeError, ValueError):
+            signature = None
+
+        if signature is not None:
+            supported_params = set(signature.parameters.keys())
+            accepts_var_kwargs = any(
+                parameter.kind == inspect.Parameter.VAR_KEYWORD
+                for parameter in signature.parameters.values()
+            )
+            if not accepts_var_kwargs:
+                init_kwargs = {
+                    key: value
+                    for key, value in init_kwargs.items()
+                    if key in supported_params
+                }
+
+        return HyperRAG(**init_kwargs)
+
+    def _build_query_param(self, **kwargs) -> QueryParam:
+        init_kwargs = dict(kwargs)
+        try:
+            signature = inspect.signature(QueryParam)
+        except (TypeError, ValueError):
+            signature = None
+
+        if signature is not None:
+            supported_params = set(signature.parameters.keys())
+            accepts_var_kwargs = any(
+                parameter.kind == inspect.Parameter.VAR_KEYWORD
+                for parameter in signature.parameters.values()
+            )
+            if not accepts_var_kwargs:
+                init_kwargs = {
+                    key: value
+                    for key, value in init_kwargs.items()
+                    if key in supported_params
+                }
+
+        return QueryParam(**init_kwargs)
+
+    def _current_embedding_profile(self) -> Dict[str, Any]:
+        runtime_settings = self._default_runtime_settings()
+        embedding_settings = runtime_settings.get("embedding") or {}
+        return {
+            "embedding_model": embedding_settings.get("model_name"),
+            "embedding_dim": embedding_settings.get("embedding_dim", 1536),
+            "base_url": embedding_settings.get("base_url"),
+        }
+
+    def _normalize_embedding_profile(self, profile: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        if not isinstance(profile, dict):
+            return {}
+        normalized: Dict[str, Any] = {}
+        if profile.get("embedding_model"):
+            normalized["embedding_model"] = profile.get("embedding_model")
+        if profile.get("base_url"):
+            normalized["base_url"] = profile.get("base_url")
+        if profile.get("embedding_dim") is not None:
+            try:
+                normalized["embedding_dim"] = int(profile.get("embedding_dim"))
+            except (TypeError, ValueError):
+                pass
+        return normalized
+
+    def _detect_working_dir_embedding_profile(self, run: Dict[str, Any]) -> Dict[str, Any]:
+        profile_path = self._run_embedding_profile_path(run)
+        if profile_path.exists():
+            try:
+                profile = self._normalize_embedding_profile(json.loads(profile_path.read_text(encoding="utf-8")))
+                if profile:
+                    return profile
+            except Exception as e:
+                self._backend_log(
+                    logging.WARNING,
+                    f"Failed to read embedding profile: {e}",
+                    run_id=run["run_id"],
+                )
+
+        working_dir = self._run_working_dir(run)
+        if not working_dir.exists():
+            return {}
+
+        dims = set()
+        for vector_file in working_dir.glob("vdb_*.json"):
+            try:
+                payload = json.loads(vector_file.read_text(encoding="utf-8"))
+            except Exception as e:
+                self._backend_log(
+                    logging.WARNING,
+                    f"Failed to inspect vector index '{vector_file.name}': {e}",
+                    run_id=run["run_id"],
+                )
+                continue
+            embedding_dim = payload.get("embedding_dim")
+            if embedding_dim is None:
+                continue
+            try:
+                dims.add(int(embedding_dim))
+            except (TypeError, ValueError):
+                continue
+
+        if len(dims) == 1:
+            return {"embedding_dim": dims.pop()}
+        if len(dims) > 1:
+            self._backend_log(
+                logging.WARNING,
+                f"Detected inconsistent vector dimensions in working_dir: {sorted(dims)}",
+                run_id=run["run_id"],
+            )
+        return {}
+
+    def _embedding_profiles_match(self, expected: Dict[str, Any], actual: Dict[str, Any]) -> bool:
+        normalized_expected = self._normalize_embedding_profile(expected)
+        normalized_actual = self._normalize_embedding_profile(actual)
+        if not normalized_expected or not normalized_actual:
+            return False
+        keys = set(normalized_expected.keys()).intersection(normalized_actual.keys())
+        if not keys:
+            return False
+        return all(normalized_expected[key] == normalized_actual[key] for key in keys)
+
+    def _persist_run_embedding_profile(self, run: Dict[str, Any], profile: Dict[str, Any], *, stage_id: Optional[str] = None):
+        normalized = self._normalize_embedding_profile(profile)
+        if not normalized:
+            return
+
+        config_snapshot = dict(run.get("config_snapshot", {}))
+        if config_snapshot.get("embedding_profile") != normalized:
+            config_snapshot["embedding_profile"] = normalized
+            self.store.update_run(run["run_id"], {"config_snapshot": config_snapshot})
+
+        working_dir = self._ensure_run_working_dir(run, stage_id=stage_id)
+        profile_path = working_dir / "embedding_profile.json"
+        profile_path.write_text(json.dumps(normalized, ensure_ascii=False, indent=2), encoding="utf-8")
+        self._backend_log(
+            logging.INFO,
+            f"Persisted embedding profile: {normalized}",
+            run_id=run["run_id"],
+            stage_id=stage_id,
+        )
+
+    def _build_run_embedding_func(self, run: Dict[str, Any], *, stage_id: Optional[str] = None) -> EmbeddingFunc:
+        if stage_id:
+            stage_profile = self._stage_embedding_profile(run, stage_id)
+        else:
+            stage_profile = {}
+        profile = self._normalize_embedding_profile(
+            stage_profile or run.get("config_snapshot", {}).get("embedding_profile") or self._current_embedding_profile()
+        )
+        self._persist_run_embedding_profile(run, profile, stage_id=stage_id)
+
+        async def run_embedding(texts: List[str]):
+            try:
+                return await self.embedding_func(
+                    texts,
+                    embedding_model=profile.get("embedding_model"),
+                    base_url=profile.get("base_url"),
+                )
+            except TypeError:
+                return await self.embedding_func(texts)
+
+        return EmbeddingFunc(
+            embedding_dim=profile.get("embedding_dim", 1536),
+            max_token_size=8192,
+            func=run_embedding,
+        )
+
+    def _reset_run_from_stage(self, run_id: str, from_stage_id: str, *, reason: str):
+        run = self.store.get_run(run_id)
+        if run is None:
+            return
+
+        reset_started = False
+        for stage in run.get("stages", []):
+            if stage["stage_id"] == from_stage_id:
+                reset_started = True
+            if not reset_started:
+                continue
+
+            for artifact_id in stage.get("artifact_ids", []):
+                artifact_path = self._stage_artifact_path(run, artifact_id)
+                if artifact_path.exists():
+                    artifact_path.unlink()
+
+            self.store.update_stage(
+                run_id,
+                stage["stage_id"],
+                {
+                    "status": "PENDING",
+                    "progress": 0,
+                    "batch_total": 0,
+                    "batch_done": 0,
+                    "allow_resume": False,
+                    "allow_rerun": False,
+                    "artifact_ids": [],
+                    "metrics": {},
+                    "started_at": None,
+                    "ended_at": None,
+                    "duration_ms": 0,
+                    "error_message": None,
+                    "failed_items": [],
+                    "checkpoint_path": None,
+                },
+            )
+
+        working_dir = self._run_working_dir(run)
+        if working_dir.exists():
+            shutil.rmtree(working_dir)
+
+        self.store.update_run(
+            run_id,
+            {
+                "status": "PENDING",
+                "current_stage": from_stage_id,
+                "ended_at": None,
+            },
+        )
+        self.store.append_run_log(
+            run_id,
+            f"Run state was reset from {from_stage_id}: {reason}",
+            level="WARNING",
+            stage_id=from_stage_id,
+        )
+        self._backend_log(
+            logging.WARNING,
+            f"Run state was reset from {from_stage_id}: {reason}",
+            run_id=run_id,
+            stage_id=from_stage_id,
+        )
+
+    def _reconcile_run_embedding_profile_before_start(self, run: Dict[str, Any]) -> Dict[str, Any]:
+        current_profile = self._stage_embedding_profile(run, "04_knowledge_build")
+        existing_profile = self._detect_working_dir_embedding_profile(run)
+
+        if existing_profile and not self._embedding_profiles_match(existing_profile, current_profile):
+            reason = (
+                "embedding profile changed, rebuilding knowledge index with current settings "
+                f"(existing={existing_profile}, current={current_profile})"
+            )
+            self._reset_run_from_stage(run["run_id"], "04_knowledge_build", reason=reason)
+            run = self.store.get_run(run["run_id"]) or run
+
+        self._persist_run_embedding_profile(run, current_profile, stage_id=run.get("current_stage"))
+        return self.store.get_run(run["run_id"]) or run
+
+    async def _run_pipeline(self, run_id: str):
+        run = self.store.get_run(run_id)
+        if run is None:
+            return
+
+        with scoped_logging_context(run_id=run_id):
+            if run.get("started_at") is None:
+                self.store.update_run(run_id, {"started_at": _now_iso()})
+            self.store.update_run(run_id, {"status": "RUNNING"})
+            self.store.append_run_log(run_id, "Run started", level="INFO")
+            self._backend_log(logging.INFO, "Run execution loop started", run_id=run_id)
+
+            try:
+                while True:
+                    run = self.store.get_run(run_id)
+                    if run is None:
+                        return
+                    stages = run.get("stages", [])
+                    next_stage = next(
+                        (
+                            stage
+                            for stage in stages
+                            if stage.get("status") in {"PENDING", "RUNNING", "WAITING_APPROVAL", "PAUSED", "FAILED"}
+                        ),
+                        None,
+                    )
+                    if next_stage is None:
+                        self.store.update_run(run_id, {"status": "SUCCESS", "ended_at": _now_iso()})
+                        self.store.append_run_log(run_id, "Run completed successfully", level="INFO")
+                        self._backend_log(logging.INFO, "Run completed successfully", run_id=run_id)
+                        return
+
+                    if self._pause_requested(run_id):
+                        self.store.update_run(run_id, {"status": "PAUSED"})
+                        if next_stage.get("status") == "RUNNING":
+                            self.store.update_stage(run_id, next_stage["stage_id"], {"status": "PAUSED"})
+                        self.store.append_run_log(run_id, "Run paused", level="INFO", stage_id=next_stage["stage_id"])
+                        self._backend_log(
+                            logging.INFO,
+                            "Run paused before executing next stage",
+                            run_id=run_id,
+                            stage_id=next_stage["stage_id"],
+                        )
+                        return
+
+                    should_stop = await self._execute_stage(run, next_stage)
+                    if should_stop:
+                        return
+            except Exception as e:
+                current_run = self.store.get_run(run_id)
+                current_stage = current_run.get("current_stage") if current_run else None
+                if current_stage:
+                    current_stage_state = self.store.get_stage(run_id, current_stage) or {}
+                    self.store.update_stage(
+                        run_id,
+                        current_stage,
+                        {
+                            "status": "FAILED",
+                            "error_message": str(e),
+                            "ended_at": _now_iso(),
+                            "duration_ms": _elapsed_ms(current_stage_state.get("started_at")),
+                        },
+                    )
+                self.store.update_run(run_id, {"status": "FAILED", "ended_at": _now_iso()})
+                self.store.append_run_log(run_id, f"Run failed: {e}", level="ERROR", stage_id=current_stage)
+                self._backend_log(logging.ERROR, f"Run failed: {e}", run_id=run_id, stage_id=current_stage)
+
+    async def _execute_stage(self, run: Dict[str, Any], stage: Dict[str, Any]) -> bool:
+        stage_id = stage["stage_id"]
+        stage_name = stage["stage_name"]
+        with scoped_logging_context(run_id=run["run_id"], stage_id=stage_id):
+            self.store.update_run(run["run_id"], {"current_stage": stage_id, "status": "RUNNING"})
+            self.store.update_stage(
+                run["run_id"],
+                stage_id,
+                {
+                    "status": "RUNNING",
+                    "started_at": stage.get("started_at") or _now_iso(),
+                    "error_message": None,
+                },
+            )
+            stage = self.store.get_stage(run["run_id"], stage_id) or stage
+            self.store.append_run_log(run["run_id"], f"Stage started: {stage_name}", stage_id=stage_id)
+            self._backend_log(logging.INFO, f"Stage started: {stage_name}", run_id=run["run_id"], stage_id=stage_id)
+
+            if stage_id == "01_dataset_import":
+                return await self._run_stage_dataset_import(run, stage)
+            if stage_id == "02_normalization":
+                return await self._run_stage_normalization(run, stage)
+            if stage_id == "03_context_dedup":
+                return await self._run_stage_context_dedup(run, stage)
+            if stage_id == "04_knowledge_build":
+                return await self._run_stage_knowledge_build(run, stage)
+            if stage_id == "05_question_generation":
+                return await self._run_stage_question_generation(run, stage)
+            if stage_id == "06_answer_generation":
+                return await self._run_stage_answer_generation(run, stage)
+            if stage_id == "07_scoring_evaluation":
+                return await self._run_stage_scoring_evaluation(run, stage)
+            if stage_id == "08_selection_evaluation":
+                return await self._run_stage_selection_evaluation(run, stage)
+            if stage_id == "09_result_summary":
+                return await self._run_stage_result_summary(run, stage)
+
+            self.store.update_run(run["run_id"], {"status": "WAITING_APPROVAL", "current_stage": stage_id})
+            self.store.update_stage(
+                run["run_id"],
+                stage_id,
+                {
+                    "status": "WAITING_APPROVAL",
+                    "allow_resume": True,
+                },
+            )
+            self.store.append_run_log(
+                run["run_id"],
+                f"Stage '{stage_name}' is reserved for later implementation",
+                level="INFO",
+                stage_id=stage_id,
+            )
+            return True
+
+    async def _run_stage_dataset_import(self, run: Dict[str, Any], stage: Dict[str, Any]) -> bool:
+        dataset = self.store.get_dataset(run["dataset_id"])
+        if not dataset or not dataset.get("files"):
+            self._backend_log(
+                logging.ERROR,
+                "Dataset import failed because dataset metadata contains no files",
+                run_id=run["run_id"],
+                stage_id=stage["stage_id"],
+            )
+            raise ValueError("Dataset has no uploaded files. Please upload files before starting the run")
+        self._backend_log(
+            logging.INFO,
+            f"Dataset import pre-check: dataset_id={dataset['dataset_id']} file_count={dataset.get('file_count', 0)}",
+            run_id=run["run_id"],
+            stage_id=stage["stage_id"],
+        )
+        self.store.update_stage(
+            run["run_id"],
+            stage["stage_id"],
+            {
+                "status": "SUCCESS",
+                "ended_at": _now_iso(),
+                "duration_ms": _elapsed_ms(stage.get("started_at")),
+                "progress": 100,
+                "metrics": {
+                    "file_count": dataset.get("file_count", 0),
+                    "raw_size_bytes": dataset.get("raw_size_bytes", 0),
+                },
+            },
+        )
+        self.store.append_run_log(run["run_id"], "Dataset import stage finished", stage_id=stage["stage_id"])
+        self._backend_log(logging.INFO, "Dataset import stage finished", run_id=run["run_id"], stage_id=stage["stage_id"])
+        return False
+
+    async def _run_stage_normalization(self, run: Dict[str, Any], stage: Dict[str, Any]) -> bool:
+        dataset = self.store.get_dataset(run["dataset_id"])
+        normalized_path = Path(dataset["paths"]["normalized"]) / "normalized.jsonl"
+        records: List[Dict[str, Any]] = []
+
+        for index, file_info in enumerate(dataset.get("files", [])):
+            file_path = Path(file_info["path"])
+            suffix = file_path.suffix.lower()
+            self._backend_log(
+                logging.INFO,
+                f"Normalizing file: filename={file_info['filename']} suffix={suffix}",
+                run_id=run["run_id"],
+                stage_id=stage["stage_id"],
+            )
+            if suffix == ".jsonl":
+                with open(file_path, "r", encoding="utf-8") as f:
+                    for line_number, line in enumerate(f, start=1):
+                        line = line.strip()
+                        if not line:
+                            continue
+                        item = json.loads(line)
+                        context = item.get("context")
+                        if not context:
+                            continue
+                        records.append(
+                            {
+                                "source_id": item.get("source_id", f"{file_info['file_id']}_{line_number}"),
+                                "context": context,
+                                "meta": {
+                                    "filename": file_info["filename"],
+                                    "dataset_id": dataset["dataset_id"],
+                                },
+                            }
+                        )
+            elif suffix in {".txt", ".md"}:
+                content = file_path.read_text(encoding="utf-8")
+                if content.strip():
+                    records.append(
+                        {
+                            "source_id": f"{file_info['file_id']}_{index}",
+                            "context": content,
+                            "meta": {
+                                "filename": file_info["filename"],
+                                "dataset_id": dataset["dataset_id"],
+                            },
+                        }
+                    )
+            else:
+                self._backend_log(
+                    logging.ERROR,
+                    f"Unsupported file type during normalization: {suffix}",
+                    run_id=run["run_id"],
+                    stage_id=stage["stage_id"],
+                )
+                raise ValueError(f"Unsupported file type for normalization: {suffix}")
+
+        normalized_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(normalized_path, "w", encoding="utf-8") as f:
+            for record in records:
+                f.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+        self.store.update_dataset(
+            dataset["dataset_id"],
+            {
+                "status": "normalized",
+                "normalized_summary": {
+                    "record_count": len(records),
+                    "context_count": len(records),
+                    "normalized_path": str(normalized_path),
+                },
+            },
+        )
+        self.store.register_artifact(
+            run["run_id"],
+            stage_id=stage["stage_id"],
+            artifact_name="02_normalized.jsonl",
+            source_path=normalized_path,
+            artifact_type="jsonl",
+        )
+        self.store.update_stage(
+            run["run_id"],
+            stage["stage_id"],
+            {
+                "status": "SUCCESS",
+                "ended_at": _now_iso(),
+                "duration_ms": _elapsed_ms(stage.get("started_at")),
+                "progress": 100,
+                "metrics": {"record_count": len(records)},
+            },
+        )
+        self.store.append_run_log(run["run_id"], f"Normalized {len(records)} records", stage_id=stage["stage_id"])
+        self._backend_log(
+            logging.INFO,
+            f"Normalization finished with record_count={len(records)}",
+            run_id=run["run_id"],
+            stage_id=stage["stage_id"],
+        )
+        return False
+
+    async def _run_stage_context_dedup(self, run: Dict[str, Any], stage: Dict[str, Any]) -> bool:
+        dataset = self.store.get_dataset(run["dataset_id"])
+        normalized_path = Path(dataset["paths"]["normalized"]) / "normalized.jsonl"
+        if not normalized_path.exists():
+            raise ValueError("Normalized dataset not found")
+
+        contexts: List[str] = []
+        total_context_count = 0
+        seen = set()
+        with open(normalized_path, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                item = json.loads(line)
+                context = item.get("context")
+                if context:
+                    total_context_count += 1
+                    if context not in seen:
+                        seen.add(context)
+                        contexts.append(context)
+
+        unique_contexts_path = self._stage_artifact_path(run, "03_unique_contexts.json")
+        _write_json(unique_contexts_path, contexts)
+        self.store.register_artifact(
+            run["run_id"],
+            stage_id=stage["stage_id"],
+            artifact_name="03_unique_contexts.json",
+            source_path=unique_contexts_path,
+            artifact_type="json",
+        )
+        self.store.update_stage(
+            run["run_id"],
+            stage["stage_id"],
+            {
+                "status": "SUCCESS",
+                "ended_at": _now_iso(),
+                "duration_ms": _elapsed_ms(stage.get("started_at")),
+                "progress": 100,
+                "metrics": {
+                    "context_count": len(contexts),
+                    "dedup_ratio": round(len(contexts) / max(total_context_count, 1), 4),
+                    "duplicates_removed": max(total_context_count - len(contexts), 0),
+                },
+            },
+        )
+        self.store.append_run_log(
+            run["run_id"],
+            f"Context dedup finished, unique contexts: {len(contexts)}",
+            stage_id=stage["stage_id"],
+        )
+        self._backend_log(
+            logging.INFO,
+            (
+                f"Context dedup finished: unique_contexts={len(contexts)} "
+                f"total_contexts={total_context_count}"
+            ),
+            run_id=run["run_id"],
+            stage_id=stage["stage_id"],
+        )
+        return False
+
+    async def _run_stage_knowledge_build(self, run: Dict[str, Any], stage: Dict[str, Any]) -> bool:
+        return await self._execute_batched_stage(
+            run,
+            stage,
+            prepare_func=self._prepare_step1_batches,
+            process_batch_func=self._process_step1_batch,
+            finalize_func=self._finalize_step1,
+        )
+
+    async def _run_stage_question_generation(self, run: Dict[str, Any], stage: Dict[str, Any]) -> bool:
+        return await self._execute_batched_stage(
+            run,
+            stage,
+            prepare_func=self._prepare_step2_batches,
+            process_batch_func=self._process_step2_batch,
+            finalize_func=None,
+        )
+
+    async def _run_stage_answer_generation(self, run: Dict[str, Any], stage: Dict[str, Any]) -> bool:
+        return await self._execute_batched_stage(
+            run,
+            stage,
+            prepare_func=self._prepare_step3_batches,
+            process_batch_func=self._process_step3_batch,
+            finalize_func=None,
+        )
+
+    async def _run_stage_scoring_evaluation(self, run: Dict[str, Any], stage: Dict[str, Any]) -> bool:
+        return await self._execute_batched_stage(
+            run,
+            stage,
+            prepare_func=self._prepare_step4_batches,
+            process_batch_func=self._process_step4_batch,
+            finalize_func=self._finalize_step4,
+        )
+
+    async def _run_stage_selection_evaluation(self, run: Dict[str, Any], stage: Dict[str, Any]) -> bool:
+        return await self._execute_batched_stage(
+            run,
+            stage,
+            prepare_func=self._prepare_step5_batches,
+            process_batch_func=self._process_step5_batch,
+            finalize_func=self._finalize_step5,
+        )
+
+    async def _run_stage_result_summary(self, run: Dict[str, Any], stage: Dict[str, Any]) -> bool:
+        await self._finalize_step6(run, stage)
+        self.store.update_stage(
+            run["run_id"],
+            stage["stage_id"],
+            {
+                "status": "SUCCESS",
+                "ended_at": _now_iso(),
+                "duration_ms": _elapsed_ms(stage.get("started_at")),
+                "progress": 100,
+                "allow_resume": False,
+            },
+        )
+        self.store.append_run_log(run["run_id"], "Result summary generated", stage_id=stage["stage_id"])
+        self._backend_log(
+            logging.INFO,
+            "Result summary stage finished",
+            run_id=run["run_id"],
+            stage_id=stage["stage_id"],
+        )
+        return False
+
+    async def _execute_batched_stage(
+        self,
+        run: Dict[str, Any],
+        stage: Dict[str, Any],
+        *,
+        prepare_func: Callable[[Dict[str, Any], Dict[str, Any]], Awaitable[Dict[str, Any]]],
+        process_batch_func: Callable[[Dict[str, Any], Dict[str, Any], Dict[str, Any]], Awaitable[None]],
+        finalize_func: Optional[Callable[[Dict[str, Any], Dict[str, Any]], Awaitable[None]]],
+    ) -> bool:
+        stage_id = stage["stage_id"]
+        stage_state = stage
+        if stage_state.get("batch_total", 0) == 0:
+            stage_state = await prepare_func(run, stage_state)
+
+        batch_total = stage_state.get("batch_total", 0)
+        batch_done = stage_state.get("batch_done", 0)
+        if batch_total == 0:
+            self.store.update_stage(
+                run["run_id"],
+                stage_id,
+                {
+                    "status": "SUCCESS",
+                    "ended_at": _now_iso(),
+                    "duration_ms": _elapsed_ms(stage_state.get("started_at")),
+                    "progress": 100,
+                },
+            )
+            return False
+
+        mode = self._get_mode(run["run_id"])
+        auto_continue = bool(run.get("config_snapshot", {}).get("auto_continue", False))
+        max_batches = batch_total - batch_done
+        if mode == "single_batch":
+            max_batches = 1
+        elif mode == "continue_all":
+            max_batches = batch_total - batch_done
+        elif mode == "auto" and not auto_continue:
+            max_batches = 1
+
+        for _ in range(max_batches):
+            if self._pause_requested(run["run_id"]):
+                self.store.update_stage(
+                    run["run_id"],
+                    stage_id,
+                    {
+                        "status": "PAUSED",
+                        "allow_resume": True,
+                        "duration_ms": _elapsed_ms(stage_state.get("started_at")),
+                    },
+                )
+                self.store.update_run(run["run_id"], {"status": "PAUSED", "current_stage": stage_id})
+                self._backend_log(logging.INFO, "Batched stage paused", run_id=run["run_id"], stage_id=stage_id)
+                return True
+
+            stage_state = self.store.get_stage(run["run_id"], stage_id)
+            if stage_state is None:
+                raise ValueError(f"Stage '{stage_id}' disappeared during execution")
+            if stage_state.get("batch_done", 0) >= stage_state.get("batch_total", 0):
+                break
+            self._backend_log(
+                logging.INFO,
+                (
+                    f"Processing batch {stage_state.get('batch_done', 0) + 1}/"
+                    f"{stage_state.get('batch_total', 0)} mode={mode}"
+                ),
+                run_id=run["run_id"],
+                stage_id=stage_id,
+            )
+            await process_batch_func(run, stage_state, stage_state)
+
+        stage_state = self.store.get_stage(run["run_id"], stage_id)
+        if stage_state.get("batch_done", 0) >= stage_state.get("batch_total", 0):
+            if finalize_func is not None:
+                await finalize_func(run, stage_state)
+            self.store.update_stage(
+                run["run_id"],
+                stage_id,
+                {
+                    "status": "SUCCESS",
+                    "ended_at": _now_iso(),
+                    "duration_ms": _elapsed_ms(stage_state.get("started_at")),
+                    "progress": 100,
+                    "allow_resume": False,
+                },
+            )
+            self.store.append_run_log(
+                run["run_id"],
+                f"Stage finished: {stage['stage_name']}",
+                stage_id=stage_id,
+            )
+            self._backend_log(
+                logging.INFO,
+                "Batched stage finished successfully",
+                run_id=run["run_id"],
+                stage_id=stage_id,
+            )
+            if mode in {"single_batch", "continue_all"}:
+                next_stage = next(
+                    (
+                        item
+                        for item in self.store.get_run(run["run_id"]).get("stages", [])
+                        if item["stage_id"] > stage_id and item["status"] == "PENDING"
+                    ),
+                    None,
+                )
+                if next_stage and next_stage.get("batchable"):
+                    self.store.update_stage(
+                        run["run_id"],
+                        next_stage["stage_id"],
+                        {
+                            "status": "WAITING_APPROVAL",
+                            "allow_resume": True,
+                        },
+                    )
+                    self.store.update_run(
+                        run["run_id"],
+                        {"status": "WAITING_APPROVAL", "current_stage": next_stage["stage_id"]},
+                    )
+                    self._backend_log(
+                        logging.INFO,
+                        f"Next batchable stage is waiting for approval: {next_stage['stage_id']}",
+                        run_id=run["run_id"],
+                        stage_id=next_stage["stage_id"],
+                    )
+                    return True
+            return False
+
+        self.store.update_stage(
+            run["run_id"],
+            stage_id,
+            {
+                "status": "WAITING_APPROVAL",
+                "allow_resume": True,
+                "duration_ms": _elapsed_ms(stage_state.get("started_at")),
+            },
+        )
+        self.store.update_run(run["run_id"], {"status": "WAITING_APPROVAL", "current_stage": stage_id})
+        self.store.append_run_log(
+            run["run_id"],
+            f"Stage waiting approval after batch progress {stage_state.get('batch_done')}/{stage_state.get('batch_total')}",
+            stage_id=stage_id,
+        )
+        self._backend_log(
+            logging.INFO,
+            (
+                f"Batched stage waiting approval after "
+                f"{stage_state.get('batch_done')}/{stage_state.get('batch_total')} batches"
+            ),
+            run_id=run["run_id"],
+            stage_id=stage_id,
+        )
+        return True
+
+    def _response_artifact_path(self, run: Dict[str, Any], mode: str) -> Path:
+        return self._stage_artifact_path(run, f"06_responses_{mode}.json")
+
+    def _scoring_artifact_path(self, run: Dict[str, Any], mode: str) -> Path:
+        return self._stage_artifact_path(run, f"07_scoring_{mode}.json")
+
+    def _build_response_lookup(self, entries: List[Dict[str, Any]]) -> Dict[int, Dict[str, Any]]:
+        lookup: Dict[int, Dict[str, Any]] = {}
+        for index, entry in enumerate(entries):
+            if not isinstance(entry, dict):
+                continue
+            question_index = _coerce_int(entry.get("question_index", index), default=index, minimum=0)
+            lookup[question_index] = entry
+        return lookup
+
+    def _parse_scoring_result(self, raw_response: str) -> Dict[str, Any]:
+        payload = _extract_json_payload(raw_response)
+        criteria = {}
+        for criterion in SCORING_CRITERIA:
+            item = payload.get(criterion, {}) if isinstance(payload, dict) else {}
+            criteria[criterion] = {
+                "explanation": str(item.get("Explanation") or item.get("explanation") or ""),
+                "level": _coerce_int(item.get("Level"), default=0, minimum=0, maximum=5),
+                "score": _coerce_int(item.get("Score"), default=0, minimum=0, maximum=100),
+            }
+        average_score = round(
+            sum(item["score"] for item in criteria.values()) / max(len(criteria), 1),
+            2,
+        )
+        return {
+            "criteria": criteria,
+            "average_score": average_score,
+            "raw_response": raw_response,
+        }
+
+    def _normalize_selection_winner(self, winner: Any) -> str:
+        normalized = str(winner or "").strip().lower()
+        if normalized in {"answer 1", "answer1", "1", "a"}:
+            return "answer_1"
+        if normalized in {"answer 2", "answer2", "2", "b"}:
+            return "answer_2"
+        if normalized == "tie":
+            return "tie"
+        return ""
+
+    def _parse_selection_result(self, raw_response: str) -> Dict[str, Any]:
+        payload = _extract_json_payload(raw_response)
+        criteria = {}
+        answer_1_wins = 0
+        answer_2_wins = 0
+        tie_count = 0
+
+        for criterion in SELECTION_CRITERIA:
+            item = payload.get(criterion, {}) if isinstance(payload, dict) else {}
+            winner = self._normalize_selection_winner(item.get("Winner"))
+            if winner == "answer_1":
+                answer_1_wins += 1
+            elif winner == "answer_2":
+                answer_2_wins += 1
+            else:
+                tie_count += 1
+                winner = "tie"
+            criteria[criterion] = {
+                "winner": winner,
+                "explanation": str(item.get("Explanation") or item.get("explanation") or ""),
+            }
+
+        overall_winner = self._normalize_selection_winner(
+            payload.get("Overall Winner") if isinstance(payload, dict) else None
+        )
+        if not overall_winner:
+            if answer_1_wins > answer_2_wins:
+                overall_winner = "answer_1"
+            elif answer_2_wins > answer_1_wins:
+                overall_winner = "answer_2"
+            else:
+                overall_winner = "tie"
+
+        return {
+            "criteria": criteria,
+            "answer_1_wins": answer_1_wins,
+            "answer_2_wins": answer_2_wins,
+            "tie_count": tie_count,
+            "overall_winner": overall_winner,
+            "raw_response": raw_response,
+        }
+
+    async def _prepare_step1_batches(self, run: Dict[str, Any], stage: Dict[str, Any]) -> Dict[str, Any]:
+        unique_contexts_path = self._stage_artifact_path(run, "03_unique_contexts.json")
+        unique_contexts = _read_json(unique_contexts_path, default=[])
+        stage_config = self._stage_config(run, stage["stage_id"])
+        batch_size = _coerce_int((stage_config.get("params") or {}).get("batch_size"), default=10, minimum=1)
+        batches = []
+        for batch_id, start in enumerate(range(0, len(unique_contexts), batch_size), start=1):
+            end = min(start + batch_size, len(unique_contexts))
+            batches.append({"batch_id": batch_id, "start": start, "end": end})
+
+        manifest_path = self._stage_artifact_path(run, "04_build_batches.json")
+        _write_json(manifest_path, batches)
+        self.store.register_artifact(
+            run["run_id"],
+            stage_id=stage["stage_id"],
+            artifact_name="04_build_batches.json",
+            source_path=manifest_path,
+            artifact_type="json",
+        )
+        self.store.update_stage(
+            run["run_id"],
+            stage["stage_id"],
+            {
+                "batch_total": len(batches),
+                "batch_done": stage.get("batch_done", 0),
+                "progress": 0,
+                "checkpoint_path": str(manifest_path),
+                "metrics": {
+                    **stage.get("metrics", {}),
+                    "context_count": len(unique_contexts),
+                    "build_batch_size": batch_size,
+                },
+            },
+        )
+        self._backend_log(
+            logging.INFO,
+            f"Prepared knowledge build batches: batch_total={len(batches)} batch_size={batch_size}",
+            run_id=run["run_id"],
+            stage_id=stage["stage_id"],
+        )
+        return self.store.get_stage(run["run_id"], stage["stage_id"])
+
+    async def _process_step1_batch(self, run: Dict[str, Any], stage: Dict[str, Any], _: Dict[str, Any]):
+        manifest = _read_json(Path(stage["checkpoint_path"]), default=[])
+        batch_index = stage.get("batch_done", 0)
+        batch_def = manifest[batch_index]
+        unique_contexts = _read_json(self._stage_artifact_path(run, "03_unique_contexts.json"), default=[])
+        batch_contexts = unique_contexts[batch_def["start"] : batch_def["end"]]
+
+        working_dir = self._ensure_run_working_dir(run, stage_id=stage["stage_id"])
+        rag = self._build_run_hyperrag(run, stage_id=stage["stage_id"], working_dir=working_dir)
+
+        start_time = datetime.now()
+        await rag.ainsert(batch_contexts)
+        duration_ms = int((datetime.now() - start_time).total_seconds() * 1000)
+        new_batch_done = batch_index + 1
+        progress = round(new_batch_done * 100 / max(stage.get("batch_total", 1), 1), 2)
+
+        metrics = dict(stage.get("metrics", {}))
+        metrics["last_batch_duration_ms"] = duration_ms
+        metrics["last_batch_size"] = len(batch_contexts)
+
+        self.store.update_stage(
+            run["run_id"],
+            stage["stage_id"],
+            {
+                "batch_done": new_batch_done,
+                "progress": progress,
+                "duration_ms": _elapsed_ms(stage.get("started_at")),
+                "metrics": metrics,
+                "allow_resume": new_batch_done < stage.get("batch_total", 0),
+            },
+        )
+        self.store.append_run_log(
+            run["run_id"],
+            f"Knowledge build batch finished: {new_batch_done}/{stage.get('batch_total')} ({len(batch_contexts)} items)",
+            stage_id=stage["stage_id"],
+            extra={"duration_ms": duration_ms, "batch_size": len(batch_contexts)},
+        )
+        self._backend_log(
+            logging.INFO,
+            (
+                f"Knowledge build batch finished: batch={new_batch_done}/{stage.get('batch_total')} "
+                f"items={len(batch_contexts)} duration_ms={duration_ms}"
+            ),
+            run_id=run["run_id"],
+            stage_id=stage["stage_id"],
+        )
+
+    async def _finalize_step1(self, run: Dict[str, Any], stage: Dict[str, Any]):
+        working_dir = self._ensure_run_working_dir(run, stage_id=stage["stage_id"])
+        if working_dir.exists():
+            manifest = {
+                "working_dir": str(working_dir),
+                "files": sorted([item.name for item in working_dir.iterdir() if item.is_file()]),
+            }
+            manifest_path = self._stage_artifact_path(run, "04_build_output_manifest.json")
+            _write_json(manifest_path, manifest)
+            self.store.register_artifact(
+                run["run_id"],
+                stage_id=stage["stage_id"],
+                artifact_name="04_build_output_manifest.json",
+                source_path=manifest_path,
+                artifact_type="json",
+            )
+
+    async def _prepare_step2_batches(self, run: Dict[str, Any], stage: Dict[str, Any]) -> Dict[str, Any]:
+        unique_contexts = _read_json(self._stage_artifact_path(run, "03_unique_contexts.json"), default=[])
+        stage_config = self._stage_config(run, stage["stage_id"])
+        params = stage_config.get("params") or {}
+        question_stage = _coerce_int(params.get("question_stage"), default=2, minimum=1, maximum=3)
+        target_count = _coerce_int(params.get("question_target_count"), default=20, minimum=1)
+        batch_size = _coerce_int(params.get("batch_size"), default=5, minimum=1)
+        window_size = _coerce_int(params.get("reference_window_size"), default=3, minimum=1)
+        max_idx = max(len(unique_contexts) - window_size + 1, 1)
+        references = []
+        for idx in range(target_count):
+            start = idx % max_idx
+            context = "".join(unique_contexts[start : start + window_size]) if unique_contexts else ""
+            references.append({"index": idx, "reference": context, "question_stage": question_stage})
+
+        manifest_path = self._stage_artifact_path(run, "05_question_batches.json")
+        _write_json(manifest_path, references)
+        questions_path = self._stage_artifact_path(run, "05_questions.json")
+        refs_path = self._stage_artifact_path(run, "05_questions_ref.json")
+        if not questions_path.exists():
+            _write_json(questions_path, [])
+        if not refs_path.exists():
+            _write_json(refs_path, [])
+        self.store.register_artifact(run["run_id"], stage_id=stage["stage_id"], artifact_name="05_question_batches.json", source_path=manifest_path, artifact_type="json")
+        self.store.register_artifact(run["run_id"], stage_id=stage["stage_id"], artifact_name="05_questions.json", source_path=questions_path, artifact_type="json")
+        self.store.register_artifact(run["run_id"], stage_id=stage["stage_id"], artifact_name="05_questions_ref.json", source_path=refs_path, artifact_type="json")
+        batch_total = math.ceil(len(references) / batch_size) if references else 0
+        self.store.update_stage(
+            run["run_id"],
+            stage["stage_id"],
+            {
+                "batch_total": batch_total,
+                "batch_done": stage.get("batch_done", 0),
+                "checkpoint_path": str(manifest_path),
+                "metrics": {
+                    **stage.get("metrics", {}),
+                    "question_target_count": target_count,
+                    "question_batch_size": batch_size,
+                    "reference_window_size": window_size,
+                },
+            },
+        )
+        self._backend_log(
+            logging.INFO,
+            f"Prepared question batches: batch_total={batch_total} batch_size={batch_size}",
+            run_id=run["run_id"],
+            stage_id=stage["stage_id"],
+        )
+        return self.store.get_stage(run["run_id"], stage["stage_id"])
+
+    async def _process_step2_batch(self, run: Dict[str, Any], stage: Dict[str, Any], _: Dict[str, Any]):
+        manifest = _read_json(Path(stage["checkpoint_path"]), default=[])
+        batch_size = int(stage.get("metrics", {}).get("question_batch_size", 5))
+        batch_index = stage.get("batch_done", 0)
+        start = batch_index * batch_size
+        end = min(start + batch_size, len(manifest))
+        batch_items = manifest[start:end]
+        questions = _read_json(self._stage_artifact_path(run, "05_questions.json"), default=[])
+        refs = _read_json(self._stage_artifact_path(run, "05_questions_ref.json"), default=[])
+        failed_items = list(stage.get("failed_items", []))
+        stage_config = self._stage_config(run, stage["stage_id"])
+        prompt_template = str(stage_config.get("prompt_template") or QUESTION_PROMPTS[2])
+
+        for item in batch_items:
+            prompt = prompt_template.format(context=item["reference"])
+            response = await self._call_stage_llm(run, stage["stage_id"], prompt)
+            match = re.findall(r'"Question"\s*:\s*"(.*?)"', response, flags=re.DOTALL)
+            if not match:
+                failed_items.append({"index": item["index"], "error": "question_parse_failed"})
+                continue
+            questions.append(match[0])
+            refs.append(item["reference"])
+
+        _write_json(self._stage_artifact_path(run, "05_questions.json"), questions)
+        _write_json(self._stage_artifact_path(run, "05_questions_ref.json"), refs)
+
+        new_batch_done = batch_index + 1
+        progress = round(new_batch_done * 100 / max(stage.get("batch_total", 1), 1), 2)
+        metrics = dict(stage.get("metrics", {}))
+        metrics["question_count"] = len(questions)
+        self.store.update_stage(
+            run["run_id"],
+            stage["stage_id"],
+            {
+                "batch_done": new_batch_done,
+                "progress": progress,
+                "duration_ms": _elapsed_ms(stage.get("started_at")),
+                "failed_items": failed_items,
+                "metrics": metrics,
+                "allow_resume": new_batch_done < stage.get("batch_total", 0),
+            },
+        )
+        self.store.append_run_log(
+            run["run_id"],
+            f"Question batch finished: {new_batch_done}/{stage.get('batch_total')}",
+            stage_id=stage["stage_id"],
+            extra={"question_count": len(questions), "failed_count": len(failed_items)},
+        )
+        self._backend_log(
+            logging.INFO,
+            (
+                f"Question batch finished: batch={new_batch_done}/{stage.get('batch_total')} "
+                f"question_count={len(questions)} failed_count={len(failed_items)}"
+            ),
+            run_id=run["run_id"],
+            stage_id=stage["stage_id"],
+        )
+
+    async def _prepare_step3_batches(self, run: Dict[str, Any], stage: Dict[str, Any]) -> Dict[str, Any]:
+        questions = _read_json(self._stage_artifact_path(run, "05_questions.json"), default=[])
+        if not questions:
+            raise ValueError("Questions artifact is empty, please finish question generation first")
+        stage_config = self._stage_config(run, stage["stage_id"])
+        params = stage_config.get("params") or {}
+        modes = list(params.get("answer_modes") or ["hyper", "naive"])
+        batch_size = _coerce_int(params.get("batch_size"), default=5, minimum=1)
+        tasks = []
+        for mode in modes:
+            for question_index, question in enumerate(questions):
+                tasks.append({"mode": mode, "question_index": question_index, "question": question})
+            result_path = self._stage_artifact_path(run, f"06_responses_{mode}.json")
+            if not result_path.exists():
+                _write_json(result_path, [])
+            self.store.register_artifact(
+                run["run_id"],
+                stage_id=stage["stage_id"],
+                artifact_name=f"06_responses_{mode}.json",
+                source_path=result_path,
+                artifact_type="json",
+            )
+        manifest_path = self._stage_artifact_path(run, "06_answer_batches.json")
+        _write_json(manifest_path, tasks)
+        self.store.register_artifact(
+            run["run_id"],
+            stage_id=stage["stage_id"],
+            artifact_name="06_answer_batches.json",
+            source_path=manifest_path,
+            artifact_type="json",
+        )
+        batch_total = math.ceil(len(tasks) / batch_size) if tasks else 0
+        self.store.update_stage(
+            run["run_id"],
+            stage["stage_id"],
+            {
+                "batch_total": batch_total,
+                "batch_done": stage.get("batch_done", 0),
+                "checkpoint_path": str(manifest_path),
+                "metrics": {
+                    **stage.get("metrics", {}),
+                    "response_batch_size": batch_size,
+                    "mode_count": len(modes),
+                    "question_count": len(questions),
+                },
+            },
+        )
+        self._backend_log(
+            logging.INFO,
+            f"Prepared answer batches: batch_total={batch_total} batch_size={batch_size} mode_count={len(modes)}",
+            run_id=run["run_id"],
+            stage_id=stage["stage_id"],
+        )
+        return self.store.get_stage(run["run_id"], stage["stage_id"])
+
+    async def _process_step3_batch(self, run: Dict[str, Any], stage: Dict[str, Any], _: Dict[str, Any]):
+        manifest = _read_json(Path(stage["checkpoint_path"]), default=[])
+        batch_size = int(stage.get("metrics", {}).get("response_batch_size", 5))
+        batch_index = stage.get("batch_done", 0)
+        start = batch_index * batch_size
+        end = min(start + batch_size, len(manifest))
+        batch_items = manifest[start:end]
+        failed_items = list(stage.get("failed_items", []))
+
+        working_dir = self._ensure_run_working_dir(run, stage_id=stage["stage_id"])
+        rag = self._build_run_hyperrag(run, stage_id=stage["stage_id"], working_dir=working_dir)
+        stage_config = self._stage_config(run, stage["stage_id"])
+        query_config = stage_config.get("query") or {}
+
+        for item in batch_items:
+            result_path = self._stage_artifact_path(run, f"06_responses_{item['mode']}.json")
+            results = _read_json(result_path, default=[])
+            try:
+                result = await rag.aquery(
+                    item["question"],
+                    self._build_query_param(
+                        mode=item["mode"],
+                        top_k=_coerce_int(query_config.get("top_k"), default=60, minimum=1),
+                        max_token_for_text_unit=_coerce_int(
+                            query_config.get("max_token_for_text_unit"),
+                            default=1600,
+                            minimum=1,
+                        ),
+                        max_token_for_entity_context=_coerce_int(
+                            query_config.get("max_token_for_entity_context"),
+                            default=300,
+                            minimum=1,
+                        ),
+                        max_token_for_relation_context=_coerce_int(
+                            query_config.get("max_token_for_relation_context"),
+                            default=1600,
+                            minimum=1,
+                        ),
+                        only_need_context=_coerce_bool(query_config.get("only_need_context"), default=False),
+                        response_type=str(query_config.get("response_type") or "Multiple Paragraphs"),
+                        return_type="json",
+                    ),
+                )
+                results.append(
+                    {
+                        "query": item["question"],
+                        "question_index": item["question_index"],
+                        "mode": item["mode"],
+                        "result": result,
+                    }
+                )
+                _write_json(result_path, results)
+            except Exception as e:
+                failed_items.append(
+                    {
+                        "mode": item["mode"],
+                        "question_index": item["question_index"],
+                        "error": str(e),
+                    }
+                )
+
+        new_batch_done = batch_index + 1
+        progress = round(new_batch_done * 100 / max(stage.get("batch_total", 1), 1), 2)
+        metrics = dict(stage.get("metrics", {}))
+        metrics["response_task_count"] = len(manifest)
+        self.store.update_stage(
+            run["run_id"],
+            stage["stage_id"],
+            {
+                "batch_done": new_batch_done,
+                "progress": progress,
+                "duration_ms": _elapsed_ms(stage.get("started_at")),
+                "failed_items": failed_items,
+                "metrics": metrics,
+                "allow_resume": new_batch_done < stage.get("batch_total", 0),
+            },
+        )
+        self.store.append_run_log(
+            run["run_id"],
+            f"Answer batch finished: {new_batch_done}/{stage.get('batch_total')}",
+            stage_id=stage["stage_id"],
+            extra={"failed_count": len(failed_items)},
+        )
+        self._backend_log(
+            logging.INFO,
+            (
+                f"Answer batch finished: batch={new_batch_done}/{stage.get('batch_total')} "
+                f"failed_count={len(failed_items)}"
+            ),
+            run_id=run["run_id"],
+            stage_id=stage["stage_id"],
+        )
+
+    async def _prepare_step4_batches(self, run: Dict[str, Any], stage: Dict[str, Any]) -> Dict[str, Any]:
+        questions = _read_json(self._stage_artifact_path(run, "05_questions.json"), default=[])
+        refs = _read_json(self._stage_artifact_path(run, "05_questions_ref.json"), default=[])
+        modes = self._answer_modes(run)
+        stage_config = self._stage_config(run, stage["stage_id"])
+        batch_size = _coerce_int((stage_config.get("params") or {}).get("batch_size"), default=5, minimum=1)
+        batch_size = max(batch_size, 1)
+
+        scoring_tasks = []
+        missing_response_count = 0
+        available_mode_count = 0
+
+        for mode in modes:
+            response_entries = _read_json(self._response_artifact_path(run, mode), default=[])
+            response_lookup = self._build_response_lookup(response_entries)
+            if response_lookup:
+                available_mode_count += 1
+
+            scoring_path = self._scoring_artifact_path(run, mode)
+            if not scoring_path.exists():
+                _write_json(scoring_path, [])
+            self.store.register_artifact(
+                run["run_id"],
+                stage_id=stage["stage_id"],
+                artifact_name=scoring_path.name,
+                source_path=scoring_path,
+                artifact_type="json",
+            )
+
+            for question_index, question in enumerate(questions):
+                response_entry = response_lookup.get(question_index)
+                if response_entry is None:
+                    missing_response_count += 1
+                    continue
+                scoring_tasks.append(
+                    {
+                        "mode": mode,
+                        "question_index": question_index,
+                        "question": question,
+                        "reference": refs[question_index] if question_index < len(refs) else "",
+                        "answer": _answer_to_text(response_entry.get("result")),
+                    }
+                )
+
+        if not scoring_tasks:
+            raise ValueError("No generated answers found for scoring evaluation")
+
+        manifest_path = self._stage_artifact_path(run, "07_scoring_batches.json")
+        _write_json(manifest_path, scoring_tasks)
+        self.store.register_artifact(
+            run["run_id"],
+            stage_id=stage["stage_id"],
+            artifact_name="07_scoring_batches.json",
+            source_path=manifest_path,
+            artifact_type="json",
+        )
+
+        batch_total = math.ceil(len(scoring_tasks) / batch_size)
+        self.store.update_stage(
+            run["run_id"],
+            stage["stage_id"],
+            {
+                "batch_total": batch_total,
+                "batch_done": stage.get("batch_done", 0),
+                "checkpoint_path": str(manifest_path),
+                "metrics": {
+                    **stage.get("metrics", {}),
+                    "eval_batch_size": batch_size,
+                    "task_count": len(scoring_tasks),
+                    "mode_count": available_mode_count,
+                    "missing_response_count": missing_response_count,
+                },
+            },
+        )
+        self._backend_log(
+            logging.INFO,
+            (
+                f"Prepared scoring batches: batch_total={batch_total} batch_size={batch_size} "
+                f"task_count={len(scoring_tasks)} missing_response_count={missing_response_count}"
+            ),
+            run_id=run["run_id"],
+            stage_id=stage["stage_id"],
+        )
+        return self.store.get_stage(run["run_id"], stage["stage_id"])
+
+    async def _process_step4_batch(self, run: Dict[str, Any], stage: Dict[str, Any], _: Dict[str, Any]):
+        manifest = _read_json(Path(stage["checkpoint_path"]), default=[])
+        batch_size = int(stage.get("metrics", {}).get("eval_batch_size", 5))
+        batch_index = stage.get("batch_done", 0)
+        start = batch_index * batch_size
+        end = min(start + batch_size, len(manifest))
+        batch_items = manifest[start:end]
+        failed_items = list(stage.get("failed_items", []))
+        batch_success_count = 0
+        prompt_template = str((self._stage_config(run, stage["stage_id"]).get("prompt_template") or SCORING_PROMPT))
+
+        for item in batch_items:
+            result_path = self._scoring_artifact_path(run, item["mode"])
+            results = _read_json(result_path, default=[])
+            try:
+                prompt = prompt_template.format(
+                    question=item["question"],
+                    reference=item["reference"],
+                    answer=item["answer"],
+                )
+                response = await self._call_stage_llm(run, stage["stage_id"], prompt)
+                parsed = self._parse_scoring_result(response)
+                results.append(
+                    {
+                        "mode": item["mode"],
+                        "question_index": item["question_index"],
+                        "question": item["question"],
+                        "reference": item["reference"],
+                        "answer": item["answer"],
+                        **parsed,
+                    }
+                )
+                _write_json(result_path, results)
+                batch_success_count += 1
+            except Exception as e:
+                failed_items.append(
+                    {
+                        "mode": item["mode"],
+                        "question_index": item["question_index"],
+                        "error": str(e),
+                    }
+                )
+
+        new_batch_done = batch_index + 1
+        progress = round(new_batch_done * 100 / max(stage.get("batch_total", 1), 1), 2)
+        metrics = dict(stage.get("metrics", {}))
+        metrics["scored_count"] = metrics.get("scored_count", 0) + batch_success_count
+        metrics["failed_count"] = len(failed_items)
+        self.store.update_stage(
+            run["run_id"],
+            stage["stage_id"],
+            {
+                "batch_done": new_batch_done,
+                "progress": progress,
+                "duration_ms": _elapsed_ms(stage.get("started_at")),
+                "failed_items": failed_items,
+                "metrics": metrics,
+                "allow_resume": new_batch_done < stage.get("batch_total", 0),
+            },
+        )
+        self.store.append_run_log(
+            run["run_id"],
+            f"Scoring batch finished: {new_batch_done}/{stage.get('batch_total')}",
+            stage_id=stage["stage_id"],
+            extra={"success_count": batch_success_count, "failed_count": len(failed_items)},
+        )
+        self._backend_log(
+            logging.INFO,
+            (
+                f"Scoring batch finished: batch={new_batch_done}/{stage.get('batch_total')} "
+                f"success_count={batch_success_count} failed_count={len(failed_items)}"
+            ),
+            run_id=run["run_id"],
+            stage_id=stage["stage_id"],
+        )
+
+    async def _finalize_step4(self, run: Dict[str, Any], stage: Dict[str, Any]):
+        modes = self._answer_modes(run)
+        summary_by_mode: Dict[str, Any] = {}
+        overall_scores = []
+
+        for mode in modes:
+            records = _read_json(self._scoring_artifact_path(run, mode), default=[])
+            if not records:
+                continue
+
+            criterion_averages = {}
+            for criterion in SCORING_CRITERIA:
+                criterion_scores = [
+                    item.get("criteria", {}).get(criterion, {}).get("score", 0)
+                    for item in records
+                ]
+                criterion_averages[criterion] = round(sum(criterion_scores) / max(len(criterion_scores), 1), 2)
+
+            average_score = round(
+                sum(item.get("average_score", 0) for item in records) / max(len(records), 1),
+                2,
+            )
+            overall_scores.append({"mode": mode, "average_score": average_score})
+            summary_by_mode[mode] = {
+                "scored_item_count": len(records),
+                "criterion_averages": criterion_averages,
+                "average_score": average_score,
+            }
+
+        if not summary_by_mode and stage.get("metrics", {}).get("task_count", 0) > 0:
+            raise ValueError("Scoring evaluation produced no successful results")
+
+        ranked_modes = sorted(overall_scores, key=lambda item: item["average_score"], reverse=True)
+        scoring_summary = {
+            "generated_at": _now_iso(),
+            "mode_count": len(summary_by_mode),
+            "ranked_modes": ranked_modes,
+            "best_mode": ranked_modes[0]["mode"] if ranked_modes else None,
+            "by_mode": summary_by_mode,
+        }
+        summary_path = self._stage_artifact_path(run, "07_scoring_summary.json")
+        _write_json(summary_path, scoring_summary)
+        self.store.register_artifact(
+            run["run_id"],
+            stage_id=stage["stage_id"],
+            artifact_name="07_scoring_summary.json",
+            source_path=summary_path,
+            artifact_type="json",
+        )
+
+        metrics = dict(stage.get("metrics", {}))
+        metrics["best_mode"] = scoring_summary["best_mode"]
+        metrics["ranked_mode_count"] = len(ranked_modes)
+        self.store.update_stage(run["run_id"], stage["stage_id"], {"metrics": metrics})
+        self._backend_log(
+            logging.INFO,
+            f"Scoring evaluation finalized: best_mode={scoring_summary['best_mode']}",
+            run_id=run["run_id"],
+            stage_id=stage["stage_id"],
+        )
+
+    async def _prepare_step5_batches(self, run: Dict[str, Any], stage: Dict[str, Any]) -> Dict[str, Any]:
+        questions = _read_json(self._stage_artifact_path(run, "05_questions.json"), default=[])
+        modes = self._answer_modes(run)
+        stage_config = self._stage_config(run, stage["stage_id"])
+        batch_size = _coerce_int((stage_config.get("params") or {}).get("batch_size"), default=5, minimum=1)
+        batch_size = max(batch_size, 1)
+
+        available_answers: Dict[str, Dict[int, Dict[str, Any]]] = {}
+        for mode in modes:
+            response_entries = _read_json(self._response_artifact_path(run, mode), default=[])
+            lookup = self._build_response_lookup(response_entries)
+            if lookup:
+                available_answers[mode] = lookup
+
+        selection_result_path = self._stage_artifact_path(run, "08_selection_results.json")
+        if not selection_result_path.exists():
+            _write_json(selection_result_path, [])
+        self.store.register_artifact(
+            run["run_id"],
+            stage_id=stage["stage_id"],
+            artifact_name="08_selection_results.json",
+            source_path=selection_result_path,
+            artifact_type="json",
+        )
+
+        if len(available_answers) < 2:
+            summary = {
+                "generated_at": _now_iso(),
+                "mode_count": len(available_answers),
+                "comparison_pair_count": 0,
+                "winner_matrix": {},
+                "note": "Selection evaluation skipped because fewer than two answer modes are available.",
+            }
+            summary_path = self._stage_artifact_path(run, "08_selection_summary.json")
+            _write_json(summary_path, summary)
+            self.store.register_artifact(
+                run["run_id"],
+                stage_id=stage["stage_id"],
+                artifact_name="08_selection_summary.json",
+                source_path=summary_path,
+                artifact_type="json",
+            )
+            self.store.update_stage(
+                run["run_id"],
+                stage["stage_id"],
+                {
+                    "batch_total": 0,
+                    "batch_done": 0,
+                    "checkpoint_path": None,
+                    "metrics": {
+                        **stage.get("metrics", {}),
+                        "eval_batch_size": batch_size,
+                        "mode_count": len(available_answers),
+                        "comparison_pair_count": 0,
+                    },
+                },
+            )
+            self._backend_log(
+                logging.INFO,
+                "Selection evaluation skipped because fewer than two modes are available",
+                run_id=run["run_id"],
+                stage_id=stage["stage_id"],
+            )
+            return self.store.get_stage(run["run_id"], stage["stage_id"])
+
+        selection_tasks = []
+        missing_pair_count = 0
+        for mode_a, mode_b in combinations(available_answers.keys(), 2):
+            common_indexes = sorted(set(available_answers[mode_a]).intersection(available_answers[mode_b]))
+            for question_index in range(len(questions)):
+                if question_index not in common_indexes:
+                    missing_pair_count += 1
+                    continue
+                selection_tasks.append(
+                    {
+                        "mode_a": mode_a,
+                        "mode_b": mode_b,
+                        "question_index": question_index,
+                        "question": questions[question_index],
+                        "answer_a": _answer_to_text(available_answers[mode_a][question_index].get("result")),
+                        "answer_b": _answer_to_text(available_answers[mode_b][question_index].get("result")),
+                    }
+                )
+
+        if not selection_tasks:
+            summary = {
+                "generated_at": _now_iso(),
+                "mode_count": len(available_answers),
+                "comparison_pair_count": 0,
+                "winner_matrix": {},
+                "note": "Selection evaluation skipped because no comparable answer pairs were found.",
+            }
+            summary_path = self._stage_artifact_path(run, "08_selection_summary.json")
+            _write_json(summary_path, summary)
+            self.store.register_artifact(
+                run["run_id"],
+                stage_id=stage["stage_id"],
+                artifact_name="08_selection_summary.json",
+                source_path=summary_path,
+                artifact_type="json",
+            )
+            self.store.update_stage(
+                run["run_id"],
+                stage["stage_id"],
+                {
+                    "batch_total": 0,
+                    "batch_done": 0,
+                    "checkpoint_path": None,
+                    "metrics": {
+                        **stage.get("metrics", {}),
+                        "eval_batch_size": batch_size,
+                        "mode_count": len(available_answers),
+                        "comparison_pair_count": 0,
+                        "missing_pair_count": missing_pair_count,
+                    },
+                },
+            )
+            self._backend_log(
+                logging.INFO,
+                "Selection evaluation skipped because no comparable answer pairs were found",
+                run_id=run["run_id"],
+                stage_id=stage["stage_id"],
+            )
+            return self.store.get_stage(run["run_id"], stage["stage_id"])
+
+        manifest_path = self._stage_artifact_path(run, "08_selection_batches.json")
+        _write_json(manifest_path, selection_tasks)
+        self.store.register_artifact(
+            run["run_id"],
+            stage_id=stage["stage_id"],
+            artifact_name="08_selection_batches.json",
+            source_path=manifest_path,
+            artifact_type="json",
+        )
+
+        batch_total = math.ceil(len(selection_tasks) / batch_size) if selection_tasks else 0
+        self.store.update_stage(
+            run["run_id"],
+            stage["stage_id"],
+            {
+                "batch_total": batch_total,
+                "batch_done": stage.get("batch_done", 0),
+                "checkpoint_path": str(manifest_path),
+                "metrics": {
+                    **stage.get("metrics", {}),
+                    "eval_batch_size": batch_size,
+                    "mode_count": len(available_answers),
+                    "comparison_pair_count": len(selection_tasks),
+                    "missing_pair_count": missing_pair_count,
+                },
+            },
+        )
+        self._backend_log(
+            logging.INFO,
+            (
+                f"Prepared selection batches: batch_total={batch_total} batch_size={batch_size} "
+                f"comparison_pair_count={len(selection_tasks)} missing_pair_count={missing_pair_count}"
+            ),
+            run_id=run["run_id"],
+            stage_id=stage["stage_id"],
+        )
+        return self.store.get_stage(run["run_id"], stage["stage_id"])
+
+    async def _process_step5_batch(self, run: Dict[str, Any], stage: Dict[str, Any], _: Dict[str, Any]):
+        manifest = _read_json(Path(stage["checkpoint_path"]), default=[])
+        batch_size = int(stage.get("metrics", {}).get("eval_batch_size", 5))
+        batch_index = stage.get("batch_done", 0)
+        start = batch_index * batch_size
+        end = min(start + batch_size, len(manifest))
+        batch_items = manifest[start:end]
+        failed_items = list(stage.get("failed_items", []))
+        result_path = self._stage_artifact_path(run, "08_selection_results.json")
+        results = _read_json(result_path, default=[])
+        batch_success_count = 0
+        prompt_template = str((self._stage_config(run, stage["stage_id"]).get("prompt_template") or SELECTION_PROMPT))
+
+        for item in batch_items:
+            try:
+                prompt = prompt_template.format(
+                    question=item["question"],
+                    answer_a=item["answer_a"],
+                    answer_b=item["answer_b"],
+                )
+                response = await self._call_stage_llm(run, stage["stage_id"], prompt)
+                parsed = self._parse_selection_result(response)
+                overall_winner = parsed["overall_winner"]
+                results.append(
+                    {
+                        "mode_a": item["mode_a"],
+                        "mode_b": item["mode_b"],
+                        "question_index": item["question_index"],
+                        "question": item["question"],
+                        "criteria": parsed["criteria"],
+                        "answer_1_wins": parsed["answer_1_wins"],
+                        "answer_2_wins": parsed["answer_2_wins"],
+                        "tie_count": parsed["tie_count"],
+                        "overall_winner": (
+                            item["mode_a"]
+                            if overall_winner == "answer_1"
+                            else item["mode_b"]
+                            if overall_winner == "answer_2"
+                            else "tie"
+                        ),
+                        "raw_response": parsed["raw_response"],
+                    }
+                )
+                batch_success_count += 1
+            except Exception as e:
+                failed_items.append(
+                    {
+                        "mode_a": item["mode_a"],
+                        "mode_b": item["mode_b"],
+                        "question_index": item["question_index"],
+                        "error": str(e),
+                    }
+                )
+
+        _write_json(result_path, results)
+        new_batch_done = batch_index + 1
+        progress = round(new_batch_done * 100 / max(stage.get("batch_total", 1), 1), 2)
+        metrics = dict(stage.get("metrics", {}))
+        metrics["judged_count"] = len(results)
+        metrics["failed_count"] = len(failed_items)
+        self.store.update_stage(
+            run["run_id"],
+            stage["stage_id"],
+            {
+                "batch_done": new_batch_done,
+                "progress": progress,
+                "duration_ms": _elapsed_ms(stage.get("started_at")),
+                "failed_items": failed_items,
+                "metrics": metrics,
+                "allow_resume": new_batch_done < stage.get("batch_total", 0),
+            },
+        )
+        self.store.append_run_log(
+            run["run_id"],
+            f"Selection batch finished: {new_batch_done}/{stage.get('batch_total')}",
+            stage_id=stage["stage_id"],
+            extra={"success_count": batch_success_count, "failed_count": len(failed_items)},
+        )
+        self._backend_log(
+            logging.INFO,
+            (
+                f"Selection batch finished: batch={new_batch_done}/{stage.get('batch_total')} "
+                f"success_count={batch_success_count} failed_count={len(failed_items)}"
+            ),
+            run_id=run["run_id"],
+            stage_id=stage["stage_id"],
+        )
+
+    async def _finalize_step5(self, run: Dict[str, Any], stage: Dict[str, Any]):
+        results = _read_json(self._stage_artifact_path(run, "08_selection_results.json"), default=[])
+        winner_matrix: Dict[str, Dict[str, Any]] = {}
+        pair_summaries: Dict[str, Dict[str, Any]] = {}
+
+        if not results and stage.get("metrics", {}).get("comparison_pair_count", 0) > 0:
+            raise ValueError("Selection evaluation produced no successful results")
+
+        for item in results:
+            mode_a = item["mode_a"]
+            mode_b = item["mode_b"]
+            pair_key = f"{mode_a}__vs__{mode_b}"
+            pair_summary = pair_summaries.setdefault(
+                pair_key,
+                {
+                    "mode_a": mode_a,
+                    "mode_b": mode_b,
+                    "comparison_count": 0,
+                    "winner_counts": {mode_a: 0, mode_b: 0, "tie": 0},
+                },
+            )
+            pair_summary["comparison_count"] += 1
+            pair_summary["winner_counts"][item["overall_winner"]] = (
+                pair_summary["winner_counts"].get(item["overall_winner"], 0) + 1
+            )
+
+        for pair_summary in pair_summaries.values():
+            mode_a = pair_summary["mode_a"]
+            mode_b = pair_summary["mode_b"]
+            winner_matrix.setdefault(mode_a, {})
+            winner_matrix.setdefault(mode_b, {})
+            winner_matrix[mode_a][mode_b] = {
+                "wins": pair_summary["winner_counts"].get(mode_a, 0),
+                "losses": pair_summary["winner_counts"].get(mode_b, 0),
+                "ties": pair_summary["winner_counts"].get("tie", 0),
+                "comparison_count": pair_summary["comparison_count"],
+            }
+            winner_matrix[mode_b][mode_a] = {
+                "wins": pair_summary["winner_counts"].get(mode_b, 0),
+                "losses": pair_summary["winner_counts"].get(mode_a, 0),
+                "ties": pair_summary["winner_counts"].get("tie", 0),
+                "comparison_count": pair_summary["comparison_count"],
+            }
+
+        selection_summary = {
+            "generated_at": _now_iso(),
+            "comparison_pair_count": len(pair_summaries),
+            "winner_matrix": winner_matrix,
+            "pairs": list(pair_summaries.values()),
+        }
+        summary_path = self._stage_artifact_path(run, "08_selection_summary.json")
+        _write_json(summary_path, selection_summary)
+        self.store.register_artifact(
+            run["run_id"],
+            stage_id=stage["stage_id"],
+            artifact_name="08_selection_summary.json",
+            source_path=summary_path,
+            artifact_type="json",
+        )
+
+        metrics = dict(stage.get("metrics", {}))
+        metrics["pair_summary_count"] = len(pair_summaries)
+        self.store.update_stage(run["run_id"], stage["stage_id"], {"metrics": metrics})
+        self._backend_log(
+            logging.INFO,
+            f"Selection evaluation finalized: pair_summary_count={len(pair_summaries)}",
+            run_id=run["run_id"],
+            stage_id=stage["stage_id"],
+        )
+
+    async def _finalize_step6(self, run: Dict[str, Any], stage: Dict[str, Any]):
+        run_state = self.store.get_run(run["run_id"]) or run
+        stages = run_state.get("stages", [])
+        scoring_summary = _read_json(self._stage_artifact_path(run, "07_scoring_summary.json"), default={})
+        selection_summary = _read_json(self._stage_artifact_path(run, "08_selection_summary.json"), default={})
+        total_duration_ms = sum(stage_item.get("duration_ms", 0) for stage_item in stages)
+        answer_modes = self._answer_modes(run)
+        completed_stage_count = sum(1 for stage_item in stages if stage_item.get("status") == "SUCCESS") + 1
+
+        summary = {
+            "generated_at": _now_iso(),
+            "run_id": run["run_id"],
+            "run_name": run["name"],
+            "dataset_id": run["dataset_id"],
+            "dataset_name": run.get("dataset_name"),
+            "template_id": run["template_id"],
+            "template_name": run.get("template_name"),
+            "question_count": len(_read_json(self._stage_artifact_path(run, "05_questions.json"), default=[])),
+            "answer_mode_count": len(answer_modes),
+            "best_mode_by_scoring": scoring_summary.get("best_mode"),
+            "stage_overview": [
+                {
+                    "stage_id": stage_item["stage_id"],
+                    "stage_name": stage_item["stage_name"],
+                    "status": stage_item["status"],
+                    "duration_ms": stage_item.get("duration_ms", 0),
+                    "batch_done": stage_item.get("batch_done", 0),
+                    "batch_total": stage_item.get("batch_total", 0),
+                }
+                for stage_item in stages
+            ],
+            "totals": {
+                "duration_ms": total_duration_ms,
+                "stage_count": len(stages),
+                "completed_stage_count": min(completed_stage_count, len(stages)),
+                "failed_stage_count": sum(1 for stage_item in stages if stage_item.get("status") == "FAILED"),
+            },
+            "scoring_summary": scoring_summary,
+            "selection_summary": selection_summary,
+        }
+        summary_path = self._stage_artifact_path(run, "09_run_summary.json")
+        _write_json(summary_path, summary)
+        self.store.register_artifact(
+            run["run_id"],
+            stage_id=stage["stage_id"],
+            artifact_name="09_run_summary.json",
+            source_path=summary_path,
+            artifact_type="json",
+        )
+        self.store.update_stage(
+            run["run_id"],
+            stage["stage_id"],
+            {
+                "metrics": {
+                    **stage.get("metrics", {}),
+                    "total_duration_ms": total_duration_ms,
+                    "best_mode_by_scoring": scoring_summary.get("best_mode"),
+                    "completed_stage_count": summary["totals"]["completed_stage_count"],
+                }
+            },
+        )
+        self._backend_log(
+            logging.INFO,
+            (
+                f"Result summary finalized: total_duration_ms={total_duration_ms} "
+                f"best_mode={scoring_summary.get('best_mode')}"
+            ),
+            run_id=run["run_id"],
+            stage_id=stage["stage_id"],
+        )

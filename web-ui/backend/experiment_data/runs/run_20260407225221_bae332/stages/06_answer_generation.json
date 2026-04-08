@@ -1,0 +1,21 @@
+{
+  "stage_id": "06_answer_generation",
+  "stage_name": "回答生成",
+  "mapped_step": "step_3_batched",
+  "batchable": true,
+  "mode": "manual",
+  "status": "PENDING",
+  "progress": 0,
+  "batch_total": 0,
+  "batch_done": 0,
+  "allow_resume": false,
+  "allow_rerun": false,
+  "artifact_ids": [],
+  "metrics": {},
+  "started_at": null,
+  "ended_at": null,
+  "duration_ms": 0,
+  "error_message": null,
+  "failed_items": [],
+  "checkpoint_path": null
+}

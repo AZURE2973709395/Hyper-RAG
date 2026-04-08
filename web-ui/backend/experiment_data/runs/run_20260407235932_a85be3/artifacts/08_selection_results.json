@@ -1,0 +1,452 @@
+[
+  {
+    "mode_a": "hyper",
+    "mode_b": "naive",
+    "question_index": 0,
+    "question": "LightRAG 在处理大规模法律数据集时，其在多样性指标上的表现为何显著优于其他基线方法？",
+    "criteria": {
+      "Comprehensiveness": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 provides a detailed, multi-layered explanation of LightRAG's architecture, including the dual-layer retrieval mechanism, graph-based indexing, incremental updates, and comparative analysis with baselines like GraphRAG. It elaborates on technical nuances such as path traversal for multi-hop reasoning and efficiency trade-offs, offering a far more complete picture than Answer 2, which only briefly mentions the dual-layer design and graph structure without deep technical justification."
+      },
+      "Empowerment": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 empowers the reader by not only explaining how LightRAG achieves high diversity but also by detailing the underlying mechanisms—such as incremental updates and optimized retrieval—that enable real-world adaptability and scalability. This level of insight allows users to understand, replicate, or extend the system’s capabilities, whereas Answer 2 offers less actionable depth."
+      },
+      "Accuracy": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 accurately describes the technical components (e.g., incremental update algorithms, graph traversal paths) and correctly contrasts LightRAG with baselines like GraphRAG in terms of dynamic updating and computational efficiency. It avoids overgeneralization and grounds claims in specific architectural features. Answer 2 makes general assertions without supporting details, making it less verifiable and potentially less precise."
+      },
+      "Relevance": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 stays tightly focused on the question, directly addressing why LightRAG excels in diversity on large legal datasets through its unique design. Every section ties back to the core query. Answer 2 is relevant but more superficial, lacking the same level of detail on causality and mechanism, making it slightly less targeted despite covering similar ground."
+      },
+      "Coherence": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 exhibits superior coherence with a well-structured narrative flow: it introduces the phenomenon, then systematically breaks down each contributing factor (dual-layer retrieval, graph indexing, incremental updates), compares with baselines, and concludes with a synthesized summary. The logical progression enhances readability. Answer 2, while coherent, lacks the same structural rigor and depth of integration between ideas."
+      },
+      "Clarity": {
+        "winner": "answer_1",
+        "explanation": "Despite its length, Answer 1 uses clear headings, defined technical terms, and illustrative examples (e.g., 'electric vehicles → public transport → air quality') that clarify complex concepts. It balances technical precision with accessibility. Answer 2 is clearer in brevity but sacrifices depth; the lack of concrete examples and explanations reduces clarity in conveying *why* the system works better."
+      },
+      "Logical": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 builds a strong causal chain: from architectural design (dual-layer + graph) → functional benefits (multi-perspective retrieval) → performance outcomes (diversity gain) → comparison with alternatives (GraphRAG). Each claim supports the next in a logically sound manner. Answer 2 presents a plausible argument but skips intermediate reasoning steps, resulting in weaker logical scaffolding."
+      },
+      "Flexibility": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 demonstrates flexibility by explaining how LightRAG adapts to new data via incremental updates and efficient retrieval, showing resilience across evolving datasets—a key trait for real-world legal applications. It also highlights how the system can handle both fine-grained and abstract queries, indicating broad applicability. Answer 2 does not address adaptability or scalability beyond mentioning the dual-layer design."
+      }
+    },
+    "answer_1_wins": 8,
+    "answer_2_wins": 0,
+    "tie_count": 0,
+    "overall_winner": "hyper",
+    "raw_response": "{\n  \"Comprehensiveness\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 provides a detailed, multi-layered explanation of LightRAG's architecture, including the dual-layer retrieval mechanism, graph-based indexing, incremental updates, and comparative analysis with baselines like GraphRAG. It elaborates on technical nuances such as path traversal for multi-hop reasoning and efficiency trade-offs, offering a far more complete picture than Answer 2, which only briefly mentions the dual-layer design and graph structure without deep technical justification.\"},\n  \"Empowerment\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 empowers the reader by not only explaining how LightRAG achieves high diversity but also by detailing the underlying mechanisms—such as incremental updates and optimized retrieval—that enable real-world adaptability and scalability. This level of insight allows users to understand, replicate, or extend the system’s capabilities, whereas Answer 2 offers less actionable depth.\"},\n  \"Accuracy\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 accurately describes the technical components (e.g., incremental update algorithms, graph traversal paths) and correctly contrasts LightRAG with baselines like GraphRAG in terms of dynamic updating and computational efficiency. It avoids overgeneralization and grounds claims in specific architectural features. Answer 2 makes general assertions without supporting details, making it less verifiable and potentially less precise.\"},\n  \"Relevance\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 stays tightly focused on the question, directly addressing why LightRAG excels in diversity on large legal datasets through its unique design. Every section ties back to the core query. Answer 2 is relevant but more superficial, lacking the same level of detail on causality and mechanism, making it slightly less targeted despite covering similar ground.\"},\n  \"Coherence\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 exhibits superior coherence with a well-structured narrative flow: it introduces the phenomenon, then systematically breaks down each contributing factor (dual-layer retrieval, graph indexing, incremental updates), compares with baselines, and concludes with a synthesized summary. The logical progression enhances readability. Answer 2, while coherent, lacks the same structural rigor and depth of integration between ideas.\"},\n  \"Clarity\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Despite its length, Answer 1 uses clear headings, defined technical terms, and illustrative examples (e.g., 'electric vehicles → public transport → air quality') that clarify complex concepts. It balances technical precision with accessibility. Answer 2 is clearer in brevity but sacrifices depth; the lack of concrete examples and explanations reduces clarity in conveying *why* the system works better.\"},\n  \"Logical\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 builds a strong causal chain: from architectural design (dual-layer + graph) → functional benefits (multi-perspective retrieval) → performance outcomes (diversity gain) → comparison with alternatives (GraphRAG). Each claim supports the next in a logically sound manner. Answer 2 presents a plausible argument but skips intermediate reasoning steps, resulting in weaker logical scaffolding.\"},\n  \"Flexibility\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 demonstrates flexibility by explaining how LightRAG adapts to new data via incremental updates and efficient retrieval, showing resilience across evolving datasets—a key trait for real-world legal applications. It also highlights how the system can handle both fine-grained and abstract queries, indicating broad applicability. Answer 2 does not address adaptability or scalability beyond mentioning the dual-layer design.\"},\n  \"Overall Winner\": \"Answer 1\"\n}"
+  },
+  {
+    "mode_a": "hyper",
+    "mode_b": "naive",
+    "question_index": 1,
+    "question": "LightRAG 在处理大规模数据集时，如何通过双层检索范式实现对特定实体细节与宽泛主题概念的双重信息捕获？",
+    "criteria": {
+      "Comprehensiveness": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 provides a more detailed and layered explanation of the dual-layer retrieval mechanism, including the specific roles of low-level and high-level retrieval, the use of knowledge graphs, embedding techniques, ANN search, higher-order associations, and end-to-end LLM involvement. It also discusses real-world applications and performance implications across domains, offering deeper insight into how each component contributes to dual information capture."
+      },
+      "Empowerment": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 empowers the reader by clearly explaining not just what the system does, but how it works at multiple levels—technical (vector indexing, graph traversal), architectural (layered design), and functional (dynamic strategy adjustment via LLM). This enables a deeper understanding that could inform system customization or research extension, whereas Answer 2 offers a more surface-level description."
+      },
+      "Accuracy": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 accurately describes the technical components such as approximate nearest neighbor search, graph-based indexing, and the role of LLMs in entity extraction and keyword generation. It correctly frames the dual-layer process as a hierarchical, intelligent flow rather than a simple split. Answer 2, while generally accurate, uses vague terms like 'global key relationships' without defining them, and lacks precision in describing the mechanism of higher-order association integration."
+      },
+      "Relevance": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 stays tightly focused on the question by thoroughly addressing both specific entity details and broad thematic concepts throughout all sections. It consistently links each part of the explanation back to the dual-information capture goal. Answer 2 is relevant but includes slightly tangential mentions (e.g., scalability benefits) that are less directly tied to the core mechanism being asked about."
+      },
+      "Coherence": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 exhibits superior coherence through a well-structured narrative arc: from problem framing → mechanism breakdown → technical implementation → integration → outcome. Transitions between sections are smooth and logical. Answer 2, while coherent, has a more fragmented structure with abrupt shifts between ideas and less fluid progression."
+      },
+      "Clarity": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 uses precise terminology (e.g., 'two-hop relations', 'embedding representation') and explains complex ideas step-by-step with illustrative examples (e.g., 'corporate acquisition with cultural differences'). The language is clear and accessible even for technical readers. Answer 2 uses some ambiguous phrasing (e.g., 'global key relationships') and lacks concrete examples, reducing clarity."
+      },
+      "Logical": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 presents a logically sound, causally connected sequence: the need for dual information capture leads to a two-tiered design; each tier is explained with its purpose, method, and contribution; then the integration and outcomes follow naturally. Answer 2’s logic is weaker—the connection between local/global keywords and their matching mechanisms is less rigorously justified, and the high-order fusion is introduced without sufficient causal grounding."
+      },
+      "Flexibility": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 demonstrates greater flexibility by discussing how the system adapts dynamically via LLM-driven decisions, handles multi-hop reasoning, and scales across domains (agriculture, law, CS). It implies adaptability to diverse query types and data structures. Answer 2 mentions scalability but offers no discussion on adaptability to different query patterns or data types, limiting its perceived flexibility."
+      }
+    },
+    "answer_1_wins": 8,
+    "answer_2_wins": 0,
+    "tie_count": 0,
+    "overall_winner": "hyper",
+    "raw_response": "{\n  \"Comprehensiveness\": {\n    \"Winner\": \"Answer 1\",\n    \"Explanation\": \"Answer 1 provides a more detailed and layered explanation of the dual-layer retrieval mechanism, including the specific roles of low-level and high-level retrieval, the use of knowledge graphs, embedding techniques, ANN search, higher-order associations, and end-to-end LLM involvement. It also discusses real-world applications and performance implications across domains, offering deeper insight into how each component contributes to dual information capture.\"\n  },\n  \"Empowerment\": {\n    \"Winner\": \"Answer 1\",\n    \"Explanation\": \"Answer 1 empowers the reader by clearly explaining not just what the system does, but how it works at multiple levels—technical (vector indexing, graph traversal), architectural (layered design), and functional (dynamic strategy adjustment via LLM). This enables a deeper understanding that could inform system customization or research extension, whereas Answer 2 offers a more surface-level description.\"\n  },\n  \"Accuracy\": {\n    \"Winner\": \"Answer 1\",\n    \"Explanation\": \"Answer 1 accurately describes the technical components such as approximate nearest neighbor search, graph-based indexing, and the role of LLMs in entity extraction and keyword generation. It correctly frames the dual-layer process as a hierarchical, intelligent flow rather than a simple split. Answer 2, while generally accurate, uses vague terms like 'global key relationships' without defining them, and lacks precision in describing the mechanism of higher-order association integration.\"\n  },\n  \"Relevance\": {\n    \"Winner\": \"Answer 1\",\n    \"Explanation\": \"Answer 1 stays tightly focused on the question by thoroughly addressing both specific entity details and broad thematic concepts throughout all sections. It consistently links each part of the explanation back to the dual-information capture goal. Answer 2 is relevant but includes slightly tangential mentions (e.g., scalability benefits) that are less directly tied to the core mechanism being asked about.\"\n  },\n  \"Coherence\": {\n    \"Winner\": \"Answer 1\",\n    \"Explanation\": \"Answer 1 exhibits superior coherence through a well-structured narrative arc: from problem framing → mechanism breakdown → technical implementation → integration → outcome. Transitions between sections are smooth and logical. Answer 2, while coherent, has a more fragmented structure with abrupt shifts between ideas and less fluid progression.\"\n  },\n  \"Clarity\": {\n    \"Winner\": \"Answer 1\",\n    \"Explanation\": \"Answer 1 uses precise terminology (e.g., 'two-hop relations', 'embedding representation') and explains complex ideas step-by-step with illustrative examples (e.g., 'corporate acquisition with cultural differences'). The language is clear and accessible even for technical readers. Answer 2 uses some ambiguous phrasing (e.g., 'global key relationships') and lacks concrete examples, reducing clarity.\"\n  },\n  \"Logical\": {\n    \"Winner\": \"Answer 1\",\n    \"Explanation\": \"Answer 1 presents a logically sound, causally connected sequence: the need for dual information capture leads to a two-tiered design; each tier is explained with its purpose, method, and contribution; then the integration and outcomes follow naturally. Answer 2’s logic is weaker—the connection between local/global keywords and their matching mechanisms is less rigorously justified, and the high-order fusion is introduced without sufficient causal grounding.\"\n  },\n  \"Flexibility\": {\n    \"Winner\": \"Answer 1\",\n    \"Explanation\": \"Answer 1 demonstrates greater flexibility by discussing how the system adapts dynamically via LLM-driven decisions, handles multi-hop reasoning, and scales across domains (agriculture, law, CS). It implies adaptability to diverse query types and data structures. Answer 2 mentions scalability but offers no discussion on adaptability to different query patterns or data types, limiting its perceived flexibility.\"\n  },\n  \"Overall Winner\": \"Answer 1\"\n}"
+  },
+  {
+    "mode_a": "hyper",
+    "mode_b": "naive",
+    "question_index": 2,
+    "question": "LightRAG 在处理大规模数据集时，如何通过双层检索范式实现对特定实体细节与宽泛主题概念的协同检索以提升回答的全面性？",
+    "criteria": {
+      "Comprehensiveness": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 provides a much more detailed and systematic breakdown of the dual-layer retrieval mechanism, including the roles of local and global keywords, the integration of knowledge graphs, information chain design, incremental adaptation, and efficiency optimizations. It thoroughly explains how low-level and high-level retrieval interact and contribute to information completeness, covering both technical depth and architectural rationale."
+      },
+      "Empowerment": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 empowers the reader by offering a comprehensive understanding of not just *how* LightRAG works, but also *why* its design choices (e.g., avoiding full community traversal, incremental indexing) enable scalability and adaptability in real-world applications. It equips users with insight into system trade-offs and implementation advantages."
+      },
+      "Accuracy": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 presents technically precise descriptions of the retrieval process, such as 'one-hop neighbor nodes' (N_v and N_e), 'dual-layer matching', and 'incremental knowledge base fast adaptation'. These details align with known RAG and graph-based retrieval principles and are consistently applied throughout. Answer 2 lacks equivalent specificity and uses vague phrasing like 'enhance structural richness' without explaining mechanisms."
+      },
+      "Relevance": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 stays tightly focused on the core question, addressing every aspect: entity detail, theme concept, coordination between layers, and impact on answer comprehensiveness. It directly links each component to the goal of improving response quality. Answer 2 is relevant but less thorough, omitting key aspects like efficiency optimization and dynamic adaptability."
+      },
+      "Coherence": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 follows a clear, logical flow: introduction → layer breakdown → synergy mechanism → efficiency considerations → conclusion. Each section builds on the previous one with consistent terminology and smooth transitions. Answer 2, while coherent, has a more fragmented structure and jumps between examples and concepts without sustained narrative progression."
+      },
+      "Clarity": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 uses precise language, well-defined terms (e.g., 'local keywords', 'global keywords', 'information chain'), and illustrative examples that are clearly tied to the explanation. The use of headings and subheadings enhances readability. Answer 2 uses some mathematical notation ($ q $, $ k^{(l)} $) without sufficient context, which may confuse readers unfamiliar with formal notation."
+      },
+      "Logical": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 presents a logically sound sequence: query decomposition → dual-layer search → information fusion → performance optimization. The cause-effect relationships are clearly articulated (e.g., why avoiding full community traversal improves efficiency). Answer 2’s logic is present but less rigorous, with weaker justification for how the components collectively achieve the stated goal."
+      },
+      "Flexibility": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 explicitly addresses adaptability through incremental updates and dynamic data handling, demonstrating flexibility across domains like law and agriculture. It discusses how the system maintains performance under changing data, showing robustness to real-world variability. Answer 2 mentions agricultural examples but does not explore broader adaptability or system resilience."
+      }
+    },
+    "answer_1_wins": 8,
+    "answer_2_wins": 0,
+    "tie_count": 0,
+    "overall_winner": "hyper",
+    "raw_response": "{\n  \"Comprehensiveness\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 provides a much more detailed and systematic breakdown of the dual-layer retrieval mechanism, including the roles of local and global keywords, the integration of knowledge graphs, information chain design, incremental adaptation, and efficiency optimizations. It thoroughly explains how low-level and high-level retrieval interact and contribute to information completeness, covering both technical depth and architectural rationale.\"},\n  \"Empowerment\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 empowers the reader by offering a comprehensive understanding of not just *how* LightRAG works, but also *why* its design choices (e.g., avoiding full community traversal, incremental indexing) enable scalability and adaptability in real-world applications. It equips users with insight into system trade-offs and implementation advantages.\"},\n  \"Accuracy\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 presents technically precise descriptions of the retrieval process, such as 'one-hop neighbor nodes' (N_v and N_e), 'dual-layer matching', and 'incremental knowledge base fast adaptation'. These details align with known RAG and graph-based retrieval principles and are consistently applied throughout. Answer 2 lacks equivalent specificity and uses vague phrasing like 'enhance structural richness' without explaining mechanisms.\"},\n  \"Relevance\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 stays tightly focused on the core question, addressing every aspect: entity detail, theme concept, coordination between layers, and impact on answer comprehensiveness. It directly links each component to the goal of improving response quality. Answer 2 is relevant but less thorough, omitting key aspects like efficiency optimization and dynamic adaptability.\"},\n  \"Coherence\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 follows a clear, logical flow: introduction → layer breakdown → synergy mechanism → efficiency considerations → conclusion. Each section builds on the previous one with consistent terminology and smooth transitions. Answer 2, while coherent, has a more fragmented structure and jumps between examples and concepts without sustained narrative progression.\"},\n  \"Clarity\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 uses precise language, well-defined terms (e.g., 'local keywords', 'global keywords', 'information chain'), and illustrative examples that are clearly tied to the explanation. The use of headings and subheadings enhances readability. Answer 2 uses some mathematical notation ($ q $, $ k^{(l)} $) without sufficient context, which may confuse readers unfamiliar with formal notation.\"},\n  \"Logical\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 presents a logically sound sequence: query decomposition → dual-layer search → information fusion → performance optimization. The cause-effect relationships are clearly articulated (e.g., why avoiding full community traversal improves efficiency). Answer 2’s logic is present but less rigorous, with weaker justification for how the components collectively achieve the stated goal.\"},\n  \"Flexibility\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 explicitly addresses adaptability through incremental updates and dynamic data handling, demonstrating flexibility across domains like law and agriculture. It discusses how the system maintains performance under changing data, showing robustness to real-world variability. Answer 2 mentions agricultural examples but does not explore broader adaptability or system resilience.\"},\n  \"Overall Winner\": \"Answer 1\"\n}"
+  },
+  {
+    "mode_a": "hyper",
+    "mode_b": "naive",
+    "question_index": 3,
+    "question": "LightRAG 在处理大规模法律数据集时，相较于 Naive RAG、HyDE 和 RQ-RAG 等基线方法，在检索准确率与响应效率上实现显著提升的核心机制是什么？",
+    "criteria": {
+      "Comprehensiveness": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 provides a more thorough and detailed explanation of the dual-layer retrieval paradigm and graph-based indexing, including specific mechanisms like incremental knowledge base adaptation and the distinction between broad and focused retrieval. It also elaborates on real-world implications such as handling dynamic legal updates, which Answer 2 only briefly mentions."
+      },
+      "Empowerment": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 empowers the reader by clearly explaining how LightRAG's architecture enables practical advantages in real-world legal applications—such as rapid adaptation to new laws and efficient handling of complex queries—offering actionable insights into system design and deployment."
+      },
+      "Accuracy": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 accurately describes the technical components of LightRAG with precise terminology (e.g., 'low-level entity and relationship matching', 'incremental indexing') and correctly contrasts them with baselines. It avoids overgeneralizations and provides specific examples that align with known RAG research principles."
+      },
+      "Relevance": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 stays tightly focused on the core question, directly addressing the mechanisms behind both retrieval accuracy and response efficiency. Every paragraph reinforces this central theme without digression, while Answer 2 occasionally veers into general claims about experimental results without sufficient grounding in mechanism."
+      },
+      "Coherence": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 is highly coherent, with a logical flow from foundational concepts (graph indexing) to advanced mechanisms (dual-layer retrieval) and finally to practical benefits (flexibility). The transitions between sections are smooth and well-structured, enhancing readability and comprehension."
+      },
+      "Clarity": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 uses clear, precise language and defines key terms (e.g., 'focused retrieval', 'incremental indexing') upon first use. Its sentence structure is varied yet accessible, making complex ideas easier to follow compared to Answer 2’s slightly denser phrasing."
+      },
+      "Logical": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 presents a logically sound progression: it introduces the core innovation, explains each component in depth, demonstrates how they interact, and concludes with their combined impact. The causal relationships between design choices and performance gains are clearly articulated."
+      },
+      "Flexibility": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 explicitly highlights the incremental knowledge update capability, demonstrating how LightRAG adapts to dynamic legal environments—a key aspect of flexibility. This is supported by a direct comparison to GraphRAG’s limitations, underscoring its adaptability in practice."
+      }
+    },
+    "answer_1_wins": 8,
+    "answer_2_wins": 0,
+    "tie_count": 0,
+    "overall_winner": "hyper",
+    "raw_response": "{\n  \"Comprehensiveness\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 provides a more thorough and detailed explanation of the dual-layer retrieval paradigm and graph-based indexing, including specific mechanisms like incremental knowledge base adaptation and the distinction between broad and focused retrieval. It also elaborates on real-world implications such as handling dynamic legal updates, which Answer 2 only briefly mentions.\"},\n  \"Empowerment\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 empowers the reader by clearly explaining how LightRAG's architecture enables practical advantages in real-world legal applications—such as rapid adaptation to new laws and efficient handling of complex queries—offering actionable insights into system design and deployment.\"},\n  \"Accuracy\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 accurately describes the technical components of LightRAG with precise terminology (e.g., 'low-level entity and relationship matching', 'incremental indexing') and correctly contrasts them with baselines. It avoids overgeneralizations and provides specific examples that align with known RAG research principles.\"},\n  \"Relevance\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 stays tightly focused on the core question, directly addressing the mechanisms behind both retrieval accuracy and response efficiency. Every paragraph reinforces this central theme without digression, while Answer 2 occasionally veers into general claims about experimental results without sufficient grounding in mechanism.\"},\n  \"Coherence\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 is highly coherent, with a logical flow from foundational concepts (graph indexing) to advanced mechanisms (dual-layer retrieval) and finally to practical benefits (flexibility). The transitions between sections are smooth and well-structured, enhancing readability and comprehension.\"},\n  \"Clarity\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 uses clear, precise language and defines key terms (e.g., 'focused retrieval', 'incremental indexing') upon first use. Its sentence structure is varied yet accessible, making complex ideas easier to follow compared to Answer 2’s slightly denser phrasing.\"},\n  \"Logical\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 presents a logically sound progression: it introduces the core innovation, explains each component in depth, demonstrates how they interact, and concludes with their combined impact. The causal relationships between design choices and performance gains are clearly articulated.\"},\n  \"Flexibility\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 explicitly highlights the incremental knowledge update capability, demonstrating how LightRAG adapts to dynamic legal environments—a key aspect of flexibility. This is supported by a direct comparison to GraphRAG’s limitations, underscoring its adaptability in practice.\"},\n  \"Overall Winner\": \"Answer 1\"\n}"
+  },
+  {
+    "mode_a": "hyper",
+    "mode_b": "naive",
+    "question_index": 4,
+    "question": "LightRAG 在增量更新阶段通过何种方式实现新数据的无缝融合，同时避免对完整索引图进行重建？",
+    "criteria": {
+      "Comprehensiveness": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 provides a more detailed and thorough explanation of LightRAG's incremental update mechanism, including the architectural foundation (based-graph index), the specific technical process (direct node/edge addition), performance comparisons with GraphRAG (e.g., 1399×2×5000 token reconstruction cost), and broader implications for real-time systems and data environments. It also discusses design principles like 'data change adaptability' and 'information extensibility', which are absent in Answer 2."
+      },
+      "Empowerment": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 better empowers the reader by clearly articulating how the system enables continuous, real-time knowledge integration without retraining or full rebuilds—highlighting use cases like news, research, and market dynamics. It frames the solution as a sustainable, future-proof design paradigm, offering deeper insight into its practical value and strategic advantages."
+      },
+      "Accuracy": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 presents technically precise details such as the use of GPT-4o-mini for entity/relation extraction, the avoidance of re-computation on existing nodes/edges, and specific performance metrics (e.g., reconstruction cost). These specifics suggest a stronger grounding in actual implementation. Answer 2, while accurate, lacks these concrete references and quantitative context."
+      },
+      "Relevance": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 directly addresses the question with focused, relevant details about how new data is fused without full rebuilds, using structured explanations tied to the core mechanism. It maintains relevance throughout, whereas Answer 2, while relevant, offers fewer specific connections to the underlying architecture and efficiency gains."
+      },
+      "Coherence": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 flows logically from concept to implementation, building a clear narrative: architecture → problem (reconstruction overhead) → solution (incremental fusion) → benefits (real-time, scalability). The transitions between ideas are smooth and well-integrated. Answer 2 is coherent but less fluid, with some abrupt jumps between concepts like deduplication and dual-layer retrieval."
+      },
+      "Clarity": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 uses precise terminology (e.g., 'seamless integration', 'dynamic extension') and explains complex processes in accessible language. It avoids ambiguity and effectively defines key terms like 'based-graph text index'. Answer 2 is clear but more concise at the cost of depth—some concepts like 'dual-layer retrieval' are mentioned without sufficient elaboration."
+      },
+      "Logical": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 follows a strong logical progression: identifies the challenge (full rebuild cost), introduces the solution (incremental update via graph extension), explains the mechanism (add new nodes/edges only), and validates it with performance and application context. This creates a compelling cause-effect chain. Answer 2 presents facts in a logical order but lacks the same depth of causal reasoning."
+      },
+      "Flexibility": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 demonstrates greater flexibility by discussing not just the technical method but also the adaptability of LightRAG across dynamic environments (news, research, market changes), emphasizing long-term maintainability and scalability. It positions the system as a flexible framework rather than a static tool. Answer 2 mentions flexibility briefly but does not explore its implications as thoroughly."
+      }
+    },
+    "answer_1_wins": 8,
+    "answer_2_wins": 0,
+    "tie_count": 0,
+    "overall_winner": "hyper",
+    "raw_response": "{\n  \"Comprehensiveness\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 provides a more detailed and thorough explanation of LightRAG's incremental update mechanism, including the architectural foundation (based-graph index), the specific technical process (direct node/edge addition), performance comparisons with GraphRAG (e.g., 1399×2×5000 token reconstruction cost), and broader implications for real-time systems and data environments. It also discusses design principles like 'data change adaptability' and 'information extensibility', which are absent in Answer 2.\"},\n  \"Empowerment\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 better empowers the reader by clearly articulating how the system enables continuous, real-time knowledge integration without retraining or full rebuilds—highlighting use cases like news, research, and market dynamics. It frames the solution as a sustainable, future-proof design paradigm, offering deeper insight into its practical value and strategic advantages.\"},\n  \"Accuracy\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 presents technically precise details such as the use of GPT-4o-mini for entity/relation extraction, the avoidance of re-computation on existing nodes/edges, and specific performance metrics (e.g., reconstruction cost). These specifics suggest a stronger grounding in actual implementation. Answer 2, while accurate, lacks these concrete references and quantitative context.\"},\n  \"Relevance\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 directly addresses the question with focused, relevant details about how new data is fused without full rebuilds, using structured explanations tied to the core mechanism. It maintains relevance throughout, whereas Answer 2, while relevant, offers fewer specific connections to the underlying architecture and efficiency gains.\"},\n  \"Coherence\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 flows logically from concept to implementation, building a clear narrative: architecture → problem (reconstruction overhead) → solution (incremental fusion) → benefits (real-time, scalability). The transitions between ideas are smooth and well-integrated. Answer 2 is coherent but less fluid, with some abrupt jumps between concepts like deduplication and dual-layer retrieval.\"},\n  \"Clarity\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 uses precise terminology (e.g., 'seamless integration', 'dynamic extension') and explains complex processes in accessible language. It avoids ambiguity and effectively defines key terms like 'based-graph text index'. Answer 2 is clear but more concise at the cost of depth—some concepts like 'dual-layer retrieval' are mentioned without sufficient elaboration.\"},\n  \"Logical\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 follows a strong logical progression: identifies the challenge (full rebuild cost), introduces the solution (incremental update via graph extension), explains the mechanism (add new nodes/edges only), and validates it with performance and application context. This creates a compelling cause-effect chain. Answer 2 presents facts in a logical order but lacks the same depth of causal reasoning.\"},\n  \"Flexibility\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 demonstrates greater flexibility by discussing not just the technical method but also the adaptability of LightRAG across dynamic environments (news, research, market changes), emphasizing long-term maintainability and scalability. It positions the system as a flexible framework rather than a static tool. Answer 2 mentions flexibility briefly but does not explore its implications as thoroughly.\"},\n  \"Overall Winner\": \"Answer 1\"\n}"
+  },
+  {
+    "mode_a": "hyper",
+    "mode_b": "naive",
+    "question_index": 5,
+    "question": "LightRAG 在处理大规模法律数据集时，其双层检索范式如何通过低层与高层检索的协同作用提升复杂查询的回复全面性与多样性？",
+    "criteria": {
+      "Comprehensiveness": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 provides a more thorough and structured explanation of the dual-layer retrieval mechanism, including detailed descriptions of both low-level and high-level retrieval, their roles, integration via graph indexing, technical implementation (e.g., incremental updates), and empirical validation on legal datasets. It covers not only how the system works but also why it is superior in real-world applications, offering deeper insight into the full lifecycle of retrieval and reasoning."
+      },
+      "Empowerment": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 empowers the reader by clearly explaining the architectural innovation, enabling them to understand not just what LightRAG does, but how and why it outperforms traditional RAG systems—especially in complex legal reasoning scenarios. It includes practical implications such as dynamic updates and efficiency gains, which enhance user confidence in deploying the system."
+      },
+      "Accuracy": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 maintains factual precision throughout, accurately describing the dual-layer design, graph-based indexing, and retrieval process without speculative claims. It references concrete mechanisms like one-hop neighborhood expansion and entity-relation extraction, all consistent with known RAG and knowledge graph principles. Answer 2, while accurate, lacks depth in technical justification and evidence."
+      },
+      "Relevance": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 stays tightly focused on the question’s core: how the dual-layer retrieval enhances comprehensiveness and diversity in legal queries. Every section directly addresses this, from architecture to evaluation. Answer 2 is relevant but less comprehensive, omitting key aspects like performance metrics or real-world applicability that directly support the claim of improved response quality."
+      },
+      "Coherence": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 exhibits excellent internal coherence with a logical flow: introduction → architecture → technical foundation → empirical results → synthesis. Each paragraph builds upon the previous one, forming a unified narrative. The use of headings and subheadings enhances readability and structural consistency. Answer 2, while coherent, has a flatter structure and transitions less smoothly between ideas."
+      },
+      "Clarity": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 uses clear, accessible language with well-defined terminology and effective explanations of technical concepts (e.g., 'by point to face' analogy). It avoids unnecessary jargon and defines terms contextually. Answer 2 uses mathematical notation ($k^{(l)}$, $N_v$) that may hinder clarity for non-technical readers without sufficient explanation."
+      },
+      "Logical": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 presents a logically sound argument: it identifies a problem (information fragmentation in legal RAG), proposes a solution (dual-layer retrieval with graph indexing), explains how it works step-by-step, and supports it with evidence (performance metrics). The causal chain from design to outcome is robust. Answer 2 presents a plausible mechanism but lacks the same level of logical progression and justification."
+      },
+      "Flexibility": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 demonstrates greater flexibility by discussing adaptability to data changes (incremental updates), scalability across large legal datasets, and applicability to diverse query types—including multi-hop reasoning and cross-jurisdictional analysis. It positions LightRAG as a future-proof, evolving system. Answer 2 focuses narrowly on retrieval mechanics without addressing long-term adaptability or system evolution."
+      }
+    },
+    "answer_1_wins": 8,
+    "answer_2_wins": 0,
+    "tie_count": 0,
+    "overall_winner": "hyper",
+    "raw_response": "{\n  \"Comprehensiveness\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 provides a more thorough and structured explanation of the dual-layer retrieval mechanism, including detailed descriptions of both low-level and high-level retrieval, their roles, integration via graph indexing, technical implementation (e.g., incremental updates), and empirical validation on legal datasets. It covers not only how the system works but also why it is superior in real-world applications, offering deeper insight into the full lifecycle of retrieval and reasoning.\"},\n  \"Empowerment\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 empowers the reader by clearly explaining the architectural innovation, enabling them to understand not just what LightRAG does, but how and why it outperforms traditional RAG systems—especially in complex legal reasoning scenarios. It includes practical implications such as dynamic updates and efficiency gains, which enhance user confidence in deploying the system.\"},\n  \"Accuracy\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 maintains factual precision throughout, accurately describing the dual-layer design, graph-based indexing, and retrieval process without speculative claims. It references concrete mechanisms like one-hop neighborhood expansion and entity-relation extraction, all consistent with known RAG and knowledge graph principles. Answer 2, while accurate, lacks depth in technical justification and evidence.\"},\n  \"Relevance\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 stays tightly focused on the question’s core: how the dual-layer retrieval enhances comprehensiveness and diversity in legal queries. Every section directly addresses this, from architecture to evaluation. Answer 2 is relevant but less comprehensive, omitting key aspects like performance metrics or real-world applicability that directly support the claim of improved response quality.\"},\n  \"Coherence\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 exhibits excellent internal coherence with a logical flow: introduction → architecture → technical foundation → empirical results → synthesis. Each paragraph builds upon the previous one, forming a unified narrative. The use of headings and subheadings enhances readability and structural consistency. Answer 2, while coherent, has a flatter structure and transitions less smoothly between ideas.\"},\n  \"Clarity\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 uses clear, accessible language with well-defined terminology and effective explanations of technical concepts (e.g., 'by point to face' analogy). It avoids unnecessary jargon and defines terms contextually. Answer 2 uses mathematical notation ($k^{(l)}$, $N_v$) that may hinder clarity for non-technical readers without sufficient explanation.\"},\n  \"Logical\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 presents a logically sound argument: it identifies a problem (information fragmentation in legal RAG), proposes a solution (dual-layer retrieval with graph indexing), explains how it works step-by-step, and supports it with evidence (performance metrics). The causal chain from design to outcome is robust. Answer 2 presents a plausible mechanism but lacks the same level of logical progression and justification.\"},\n  \"Flexibility\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 demonstrates greater flexibility by discussing adaptability to data changes (incremental updates), scalability across large legal datasets, and applicability to diverse query types—including multi-hop reasoning and cross-jurisdictional analysis. It positions LightRAG as a future-proof, evolving system. Answer 2 focuses narrowly on retrieval mechanics without addressing long-term adaptability or system evolution.\"},\n  \"Overall Winner\": \"Answer 1\"\n}"
+  },
+  {
+    "mode_a": "hyper",
+    "mode_b": "naive",
+    "question_index": 6,
+    "question": "LightRAG 在处理大规模数据集时，其双层检索范式如何通过低层与高层检索的协同机制提升对复杂查询的全面理解能力？",
+    "criteria": {
+      "Comprehensiveness": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 provides a more thorough and layered explanation of the dual-layer retrieval mechanism, including concrete examples (e.g., 'enterprise merger', 'legal compliance'), detailed technical aspects (e.g., graph-based indexing, incremental updates), and empirical validation (e.g., performance on million-token legal datasets). It also discusses the broader implications of the system’s evolution from passive retrieval to active cognition, which enriches its coverage beyond just mechanics."
+      },
+      "Empowerment": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 empowers the reader by illustrating how LightRAG transcends traditional RAG limitations—such as information fragmentation and shallow context—through a holistic, multi-granularity approach. It emphasizes real-world applicability across domains like law and agriculture, and highlights how the system enables deeper reasoning, making users feel equipped to handle complex, cross-domain queries."
+      },
+      "Accuracy": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 maintains higher factual precision by accurately describing the role of low-level and high-level retrieval, their interaction via context fusion, and the use of graph structures for efficient inference. It correctly references mechanisms like one-hop neighborhood expansion and incremental indexing without overgeneralizing or introducing speculative claims found in Answer 2."
+      },
+      "Relevance": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 directly and consistently addresses the question’s core focus: how the dual-layer mechanism enhances understanding of complex queries. Every section ties back to this central theme, with clear links between low/high-level retrieval, context fusion, and improved comprehension. Answer 2, while relevant, includes some tangential details about 'profile functions' and 'text concatenation' that slightly dilute focus."
+      },
+      "Coherence": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 exhibits superior coherence through a well-structured narrative arc: problem → mechanism → components (low/high layer) → synergy → technical enablers (graph indexing) → outcomes. Transitions are smooth, and each paragraph builds logically on the previous one. Answer 2, though structured, has less fluid progression and occasionally interrupts flow with abrupt shifts in focus."
+      },
+      "Clarity": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 uses precise language, avoids unnecessary jargon, and explains complex ideas (e.g., 'information chain', 'multi-hop reasoning') with clear examples. The use of bolded terms enhances readability without overwhelming. Answer 2 employs vague phrasing like 'global keys' and 'structure-aware input' without sufficient clarification, reducing clarity."
+      },
+      "Logical": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 presents a logically sound argument: it starts with a conceptual framework, then details each component’s function, explains their interaction, and concludes with measurable benefits. The causal chain—from layered retrieval to enhanced understanding—is clearly established. Answer 2 introduces concepts (e.g., 'portrait function') without full justification, weakening logical consistency."
+      },
+      "Flexibility": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 demonstrates greater flexibility by discussing adaptability across diverse domains (law, agriculture, CS), dynamic data handling via incremental updates, and resilience to large-scale data changes. It frames the system as capable of evolving with new information—an important aspect of flexibility. Answer 2 offers less discussion on scalability or adaptability in changing environments."
+      }
+    },
+    "answer_1_wins": 8,
+    "answer_2_wins": 0,
+    "tie_count": 0,
+    "overall_winner": "hyper",
+    "raw_response": "{\n  \"Comprehensiveness\": {\n    \"Winner\": \"Answer 1\",\n    \"Explanation\": \"Answer 1 provides a more thorough and layered explanation of the dual-layer retrieval mechanism, including concrete examples (e.g., 'enterprise merger', 'legal compliance'), detailed technical aspects (e.g., graph-based indexing, incremental updates), and empirical validation (e.g., performance on million-token legal datasets). It also discusses the broader implications of the system’s evolution from passive retrieval to active cognition, which enriches its coverage beyond just mechanics.\"\n  },\n  \"Empowerment\": {\n    \"Winner\": \"Answer 1\",\n    \"Explanation\": \"Answer 1 empowers the reader by illustrating how LightRAG transcends traditional RAG limitations—such as information fragmentation and shallow context—through a holistic, multi-granularity approach. It emphasizes real-world applicability across domains like law and agriculture, and highlights how the system enables deeper reasoning, making users feel equipped to handle complex, cross-domain queries.\"\n  },\n  \"Accuracy\": {\n    \"Winner\": \"Answer 1\",\n    \"Explanation\": \"Answer 1 maintains higher factual precision by accurately describing the role of low-level and high-level retrieval, their interaction via context fusion, and the use of graph structures for efficient inference. It correctly references mechanisms like one-hop neighborhood expansion and incremental indexing without overgeneralizing or introducing speculative claims found in Answer 2.\"\n  },\n  \"Relevance\": {\n    \"Winner\": \"Answer 1\",\n    \"Explanation\": \"Answer 1 directly and consistently addresses the question’s core focus: how the dual-layer mechanism enhances understanding of complex queries. Every section ties back to this central theme, with clear links between low/high-level retrieval, context fusion, and improved comprehension. Answer 2, while relevant, includes some tangential details about 'profile functions' and 'text concatenation' that slightly dilute focus.\"\n  },\n  \"Coherence\": {\n    \"Winner\": \"Answer 1\",\n    \"Explanation\": \"Answer 1 exhibits superior coherence through a well-structured narrative arc: problem → mechanism → components (low/high layer) → synergy → technical enablers (graph indexing) → outcomes. Transitions are smooth, and each paragraph builds logically on the previous one. Answer 2, though structured, has less fluid progression and occasionally interrupts flow with abrupt shifts in focus.\"\n  },\n  \"Clarity\": {\n    \"Winner\": \"Answer 1\",\n    \"Explanation\": \"Answer 1 uses precise language, avoids unnecessary jargon, and explains complex ideas (e.g., 'information chain', 'multi-hop reasoning') with clear examples. The use of bolded terms enhances readability without overwhelming. Answer 2 employs vague phrasing like 'global keys' and 'structure-aware input' without sufficient clarification, reducing clarity.\"\n  },\n  \"Logical\": {\n    \"Winner\": \"Answer 1\",\n    \"Explanation\": \"Answer 1 presents a logically sound argument: it starts with a conceptual framework, then details each component’s function, explains their interaction, and concludes with measurable benefits. The causal chain—from layered retrieval to enhanced understanding—is clearly established. Answer 2 introduces concepts (e.g., 'portrait function') without full justification, weakening logical consistency.\"\n  },\n  \"Flexibility\": {\n    \"Winner\": \"Answer 1\",\n    \"Explanation\": \"Answer 1 demonstrates greater flexibility by discussing adaptability across diverse domains (law, agriculture, CS), dynamic data handling via incremental updates, and resilience to large-scale data changes. It frames the system as capable of evolving with new information—an important aspect of flexibility. Answer 2 offers less discussion on scalability or adaptability in changing environments.\"\n  },\n  \"Overall Winner\": \"Answer 1\"\n}"
+  },
+  {
+    "mode_a": "hyper",
+    "mode_b": "naive",
+    "question_index": 7,
+    "question": "LightRAG 在处理大规模数据集时，如何通过双层检索范式实现对特定实体细节与宽泛主题概念的协同检索以提升回答的全面性？",
+    "criteria": {
+      "Comprehensiveness": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 provides a more thorough explanation of the double-layer retrieval mechanism, including detailed steps like graph-based text indexing, the role of LLMs in entity extraction, and how low-level and high-level retrieval interact. It also discusses performance benefits, efficiency gains over GraphRAG, and dynamic adaptability through incremental updates—elements absent in Answer 2."
+      },
+      "Empowerment": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 empowers users by clearly explaining not just *how* LightRAG works, but also *why* it is superior—highlighting its ability to handle complex queries, support dynamic data updates, and scale across diverse domains like law and business. This deeper insight enables better system utilization and design understanding."
+      },
+      "Accuracy": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 accurately describes the technical process with precise terminology (e.g., 'multi-hop reasoning', 'causal chains', 'incremental update algorithms') and correctly positions LightRAG’s advantages over GraphRAG without exaggeration. Answer 2 contains some vague or undefined terms (e.g., 'picture function P(·)', 'one-hop neighborhood') that lack clarity and may mislead readers about implementation details."
+      },
+      "Relevance": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 directly addresses every aspect of the question—dual-layer retrieval, entity-level vs. topic-level coverage, integration via knowledge graphs, and enhancement of answer comprehensiveness—with full alignment. Answer 2, while relevant, omits key context such as the construction of the knowledge graph and efficiency comparisons, making it less complete in relevance to the full scope of the question."
+      },
+      "Coherence": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 maintains strong narrative flow from problem statement to mechanism, then to real-world application and comparative advantage. Each paragraph logically builds on the previous one. Answer 2, though coherent, uses fragmented explanations and introduces mathematical notation (e.g., $ q $, $ k^{(l)} $) without sufficient contextualization, disrupting readability."
+      },
+      "Clarity": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 uses plain, accessible language with clear definitions for technical concepts (e.g., 'low-level retrieval', 'high-level retrieval'). It avoids unnecessary jargon and explains abstract ideas through concrete examples (e.g., electric vehicles and urban air quality). Answer 2 relies heavily on symbolic notation without adequate explanation, reducing clarity for non-expert readers."
+      },
+      "Logical": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 presents a well-structured, step-by-step logical progression: problem → solution architecture → implementation → validation through use case → comparative advantage. The cause-effect relationships are explicit and consistent. Answer 2 lacks this structured logic; it jumps between components (query splitting, matching, graph expansion) without establishing a clear causal chain or overarching framework."
+      },
+      "Flexibility": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 explicitly discusses adaptability to evolving data via incremental updates and applicability across diverse domains (legal, academic, corporate), demonstrating robust flexibility. Answer 2 mentions no such dynamic capabilities or domain generalization, limiting its portrayal of system adaptability."
+      }
+    },
+    "answer_1_wins": 8,
+    "answer_2_wins": 0,
+    "tie_count": 0,
+    "overall_winner": "hyper",
+    "raw_response": "{\n  \"Comprehensiveness\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 provides a more thorough explanation of the double-layer retrieval mechanism, including detailed steps like graph-based text indexing, the role of LLMs in entity extraction, and how low-level and high-level retrieval interact. It also discusses performance benefits, efficiency gains over GraphRAG, and dynamic adaptability through incremental updates—elements absent in Answer 2.\"},\n  \"Empowerment\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 empowers users by clearly explaining not just *how* LightRAG works, but also *why* it is superior—highlighting its ability to handle complex queries, support dynamic data updates, and scale across diverse domains like law and business. This deeper insight enables better system utilization and design understanding.\"},\n  \"Accuracy\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 accurately describes the technical process with precise terminology (e.g., 'multi-hop reasoning', 'causal chains', 'incremental update algorithms') and correctly positions LightRAG’s advantages over GraphRAG without exaggeration. Answer 2 contains some vague or undefined terms (e.g., 'picture function P(·)', 'one-hop neighborhood') that lack clarity and may mislead readers about implementation details.\"},\n  \"Relevance\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 directly addresses every aspect of the question—dual-layer retrieval, entity-level vs. topic-level coverage, integration via knowledge graphs, and enhancement of answer comprehensiveness—with full alignment. Answer 2, while relevant, omits key context such as the construction of the knowledge graph and efficiency comparisons, making it less complete in relevance to the full scope of the question.\"},\n  \"Coherence\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 maintains strong narrative flow from problem statement to mechanism, then to real-world application and comparative advantage. Each paragraph logically builds on the previous one. Answer 2, though coherent, uses fragmented explanations and introduces mathematical notation (e.g., $ q $, $ k^{(l)} $) without sufficient contextualization, disrupting readability.\"},\n  \"Clarity\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 uses plain, accessible language with clear definitions for technical concepts (e.g., 'low-level retrieval', 'high-level retrieval'). It avoids unnecessary jargon and explains abstract ideas through concrete examples (e.g., electric vehicles and urban air quality). Answer 2 relies heavily on symbolic notation without adequate explanation, reducing clarity for non-expert readers.\"},\n  \"Logical\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 presents a well-structured, step-by-step logical progression: problem → solution architecture → implementation → validation through use case → comparative advantage. The cause-effect relationships are explicit and consistent. Answer 2 lacks this structured logic; it jumps between components (query splitting, matching, graph expansion) without establishing a clear causal chain or overarching framework.\"},\n  \"Flexibility\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 explicitly discusses adaptability to evolving data via incremental updates and applicability across diverse domains (legal, academic, corporate), demonstrating robust flexibility. Answer 2 mentions no such dynamic capabilities or domain generalization, limiting its portrayal of system adaptability.\"},\n  \"Overall Winner\": \"Answer 1\"\n}"
+  },
+  {
+    "mode_a": "hyper",
+    "mode_b": "naive",
+    "question_index": 8,
+    "question": "LightRAG 在处理大规模法律数据集时，相较于 Naive RAG、HyDE 与 RQ-RAG 等基线方法，在检索准确率上表现出显著优势，其根本原因在于采用了何种机制以实现对复杂语义依赖关系的全面捕捉？",
+    "criteria": {
+      "Comprehensiveness": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 provides a detailed, multi-layered explanation of LightRAG's mechanism, including the graph-based indexing, dual-layer retrieval, and end-to-end workflow. It elaborates on each component's function, such as dynamic knowledge graph construction, profile functions, and concatenation values, offering a thorough understanding of how the system captures complex semantic dependencies. Answer 2, while mentioning key elements like graph structure and community aggregation, lacks depth in explaining the internal mechanics and process flow."
+      },
+      "Empowerment": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 empowers the reader by clearly articulating not just *what* mechanisms are used, but *how* they work together in practice—e.g., how LLMs extract entities, how the two-tier retrieval reduces overhead, and how structured outputs feed into generation. This enables deeper insight for researchers or developers looking to replicate or adapt the approach. Answer 2 offers a high-level overview but does not provide actionable or implementable insights."
+      },
+      "Accuracy": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 accurately describes the technical components (e.g., dynamic knowledge graphs, profile functions, concatenation values) and their roles in improving retrieval accuracy. It correctly contextualizes LightRAG’s advantages over Naive RAG, HyDE, and RQ-RAG by highlighting structural and logical modeling. Answer 2 contains plausible concepts but omits specific details that would verify correctness (e.g., no mention of how communities are formed or how reports are used), making it less verifiable and potentially misleading in nuance."
+      },
+      "Relevance": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 stays tightly focused on the core question: the mechanism behind LightRAG’s superior retrieval accuracy in legal data. Every paragraph directly addresses how the proposed architecture enables better capture of complex semantic dependencies. Answer 2 introduces some relevant ideas but includes tangential references (e.g., 'diversity' of answers) that slightly dilute relevance without adding essential clarity."
+      },
+      "Coherence": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 presents a logically flowing narrative with clear transitions between sections: from problem context → core mechanism → breakdown of sub-components → synthesis of advantages. The use of numbered points enhances readability without disrupting flow. Answer 2 is coherent overall but uses abrupt shifts (e.g., jumping from graph structure to community reporting without explanation), reducing smoothness and integration of ideas."
+      },
+      "Clarity": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 defines technical terms (e.g., 'profile function', 'concatenation value') in context and uses concrete examples (e.g., cross-border merger case) to illustrate abstract concepts. Its sentence structures are precise and accessible. Answer 2 uses vague phrasing like 'capture global knowledge' and 'enhance diversity' without clarifying what these mean operationally, reducing precision and clarity."
+      },
+      "Logical": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 builds a strong causal chain: complex legal queries require deep semantic modeling → LightRAG uses graph + dual-layer retrieval → this enables multi-hop reasoning and context integration → leads to higher accuracy. Each claim is supported by evidence from the mechanism. Answer 2 presents ideas in a more disjointed order and fails to establish a tight cause-effect relationship between the graph mechanism and improved performance."
+      },
+      "Flexibility": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 demonstrates flexibility by explaining how the same mechanism can be applied across diverse legal scenarios (e.g., contract validity, jurisdictional analysis), showing adaptability to different query types. It also hints at extensibility through modular design (LLM-driven extraction, reusable profile functions). Answer 2 mentions 'local and global' retrieval but does not explore how the system could be adapted or scaled beyond its current scope."
+      }
+    },
+    "answer_1_wins": 8,
+    "answer_2_wins": 0,
+    "tie_count": 0,
+    "overall_winner": "hyper",
+    "raw_response": "{\n  \"Comprehensiveness\": {\n    \"Winner\": \"Answer 1\",\n    \"Explanation\": \"Answer 1 provides a detailed, multi-layered explanation of LightRAG's mechanism, including the graph-based indexing, dual-layer retrieval, and end-to-end workflow. It elaborates on each component's function, such as dynamic knowledge graph construction, profile functions, and concatenation values, offering a thorough understanding of how the system captures complex semantic dependencies. Answer 2, while mentioning key elements like graph structure and community aggregation, lacks depth in explaining the internal mechanics and process flow.\"\n  },\n  \"Empowerment\": {\n    \"Winner\": \"Answer 1\",\n    \"Explanation\": \"Answer 1 empowers the reader by clearly articulating not just *what* mechanisms are used, but *how* they work together in practice—e.g., how LLMs extract entities, how the two-tier retrieval reduces overhead, and how structured outputs feed into generation. This enables deeper insight for researchers or developers looking to replicate or adapt the approach. Answer 2 offers a high-level overview but does not provide actionable or implementable insights.\"\n  },\n  \"Accuracy\": {\n    \"Winner\": \"Answer 1\",\n    \"Explanation\": \"Answer 1 accurately describes the technical components (e.g., dynamic knowledge graphs, profile functions, concatenation values) and their roles in improving retrieval accuracy. It correctly contextualizes LightRAG’s advantages over Naive RAG, HyDE, and RQ-RAG by highlighting structural and logical modeling. Answer 2 contains plausible concepts but omits specific details that would verify correctness (e.g., no mention of how communities are formed or how reports are used), making it less verifiable and potentially misleading in nuance.\"\n  },\n  \"Relevance\": {\n    \"Winner\": \"Answer 1\",\n    \"Explanation\": \"Answer 1 stays tightly focused on the core question: the mechanism behind LightRAG’s superior retrieval accuracy in legal data. Every paragraph directly addresses how the proposed architecture enables better capture of complex semantic dependencies. Answer 2 introduces some relevant ideas but includes tangential references (e.g., 'diversity' of answers) that slightly dilute relevance without adding essential clarity.\"\n  },\n  \"Coherence\": {\n    \"Winner\": \"Answer 1\",\n    \"Explanation\": \"Answer 1 presents a logically flowing narrative with clear transitions between sections: from problem context → core mechanism → breakdown of sub-components → synthesis of advantages. The use of numbered points enhances readability without disrupting flow. Answer 2 is coherent overall but uses abrupt shifts (e.g., jumping from graph structure to community reporting without explanation), reducing smoothness and integration of ideas.\"\n  },\n  \"Clarity\": {\n    \"Winner\": \"Answer 1\",\n    \"Explanation\": \"Answer 1 defines technical terms (e.g., 'profile function', 'concatenation value') in context and uses concrete examples (e.g., cross-border merger case) to illustrate abstract concepts. Its sentence structures are precise and accessible. Answer 2 uses vague phrasing like 'capture global knowledge' and 'enhance diversity' without clarifying what these mean operationally, reducing precision and clarity.\"\n  },\n  \"Logical\": {\n    \"Winner\": \"Answer 1\",\n    \"Explanation\": \"Answer 1 builds a strong causal chain: complex legal queries require deep semantic modeling → LightRAG uses graph + dual-layer retrieval → this enables multi-hop reasoning and context integration → leads to higher accuracy. Each claim is supported by evidence from the mechanism. Answer 2 presents ideas in a more disjointed order and fails to establish a tight cause-effect relationship between the graph mechanism and improved performance.\"\n  },\n  \"Flexibility\": {\n    \"Winner\": \"Answer 1\",\n    \"Explanation\": \"Answer 1 demonstrates flexibility by explaining how the same mechanism can be applied across diverse legal scenarios (e.g., contract validity, jurisdictional analysis), showing adaptability to different query types. It also hints at extensibility through modular design (LLM-driven extraction, reusable profile functions). Answer 2 mentions 'local and global' retrieval but does not explore how the system could be adapted or scaled beyond its current scope.\"\n  },\n  \"Overall Winner\": \"Answer 1\"\n}"
+  },
+  {
+    "mode_a": "hyper",
+    "mode_b": "naive",
+    "question_index": 9,
+    "question": "LightRAG 在增量更新阶段通过何种方式实现新数据的无缝融合，同时避免对完整索引图进行重建？",
+    "criteria": {
+      "Comprehensiveness": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 provides a more detailed and thorough explanation of the mechanisms behind LightRAG's incremental update, including the use of graph-based indexing, distributed processing, de-duplication, consistency checks, and version control. It also elaborates on how new data integrates with existing knowledge without disrupting topology, covering both technical and architectural aspects in depth."
+      },
+      "Empowerment": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 empowers the reader by offering a deeper understanding of the system’s internal design and operational logic, enabling informed judgment about its scalability and adaptability in real-world dynamic environments. It goes beyond surface-level description to explain how each component contributes to resilience and efficiency."
+      },
+      "Accuracy": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 accurately describes the integration process using precise terminology (e.g., 'graph nodes and edges', 'semantic consistency', 'distributed processing') and correctly frames the avoidance of full rebuilds through targeted updates. It avoids overgeneralization and aligns with known RAG practices for incremental knowledge fusion."
+      },
+      "Relevance": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 stays strictly relevant to the question by focusing on the mechanism of seamless fusion during incremental updates and explicitly addressing the avoidance of full index reconstruction. Every paragraph reinforces this core theme without drifting into tangential topics."
+      },
+      "Coherence": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 maintains strong narrative flow, progressing logically from system initialization to data ingestion, processing, integration, and final outcomes. Transitions between ideas are smooth, and each section builds upon the previous one in a well-structured manner."
+      },
+      "Clarity": {
+        "winner": "answer_1",
+        "explanation": "Despite its technical depth, Answer 1 uses clear language and well-defined terms. Complex concepts like 'incremental knowledge base adaptation' and 'semantic consistency' are explained contextually, making the content accessible without sacrificing precision."
+      },
+      "Logical": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 follows a sound logical progression: it introduces the foundational architecture, explains the problem (inefficiency of full rebuilds), presents the solution (incremental algorithm + graph structure), details the implementation steps, and concludes with benefits. The reasoning is consistent and causally linked throughout."
+      },
+      "Flexibility": {
+        "winner": "answer_1",
+        "explanation": "Answer 1 demonstrates greater flexibility by highlighting multiple enabling technologies—such as distributed processing, de-duplication, versioning, and prompt-guided consistency—showing that the system can adapt to various types of data changes and scale across different workloads. This multi-faceted approach reflects robustness in diverse scenarios."
+      }
+    },
+    "answer_1_wins": 8,
+    "answer_2_wins": 0,
+    "tie_count": 0,
+    "overall_winner": "hyper",
+    "raw_response": "{\n  \"Comprehensiveness\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 provides a more detailed and thorough explanation of the mechanisms behind LightRAG's incremental update, including the use of graph-based indexing, distributed processing, de-duplication, consistency checks, and version control. It also elaborates on how new data integrates with existing knowledge without disrupting topology, covering both technical and architectural aspects in depth.\"},\n  \"Empowerment\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 empowers the reader by offering a deeper understanding of the system’s internal design and operational logic, enabling informed judgment about its scalability and adaptability in real-world dynamic environments. It goes beyond surface-level description to explain how each component contributes to resilience and efficiency.\"},\n  \"Accuracy\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 accurately describes the integration process using precise terminology (e.g., 'graph nodes and edges', 'semantic consistency', 'distributed processing') and correctly frames the avoidance of full rebuilds through targeted updates. It avoids overgeneralization and aligns with known RAG practices for incremental knowledge fusion.\"},\n  \"Relevance\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 stays strictly relevant to the question by focusing on the mechanism of seamless fusion during incremental updates and explicitly addressing the avoidance of full index reconstruction. Every paragraph reinforces this core theme without drifting into tangential topics.\"},\n  \"Coherence\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 maintains strong narrative flow, progressing logically from system initialization to data ingestion, processing, integration, and final outcomes. Transitions between ideas are smooth, and each section builds upon the previous one in a well-structured manner.\"},\n  \"Clarity\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Despite its technical depth, Answer 1 uses clear language and well-defined terms. Complex concepts like 'incremental knowledge base adaptation' and 'semantic consistency' are explained contextually, making the content accessible without sacrificing precision.\"},\n  \"Logical\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 follows a sound logical progression: it introduces the foundational architecture, explains the problem (inefficiency of full rebuilds), presents the solution (incremental algorithm + graph structure), details the implementation steps, and concludes with benefits. The reasoning is consistent and causally linked throughout.\"},\n  \"Flexibility\": {\"Winner\": \"Answer 1\", \"Explanation\": \"Answer 1 demonstrates greater flexibility by highlighting multiple enabling technologies—such as distributed processing, de-duplication, versioning, and prompt-guided consistency—showing that the system can adapt to various types of data changes and scale across different workloads. This multi-faceted approach reflects robustness in diverse scenarios.\"},\n  \"Overall Winner\": \"Answer 1\"\n}"
+  }
+]

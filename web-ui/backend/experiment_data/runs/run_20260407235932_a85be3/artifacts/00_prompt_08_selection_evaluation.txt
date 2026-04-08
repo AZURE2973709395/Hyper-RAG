@@ -1,0 +1,37 @@
+
+You are an evaluator comparing two RAG answers for the same question.
+
+Please decide which answer is better for each criterion, and provide a short explanation.
+The winner must be exactly one of: "Answer 1", "Answer 2", or "Tie".
+
+Criteria:
+- Comprehensiveness
+- Empowerment
+- Accuracy
+- Relevance
+- Coherence
+- Clarity
+- Logical
+- Flexibility
+
+Question:
+{question}
+
+Answer 1:
+{answer_a}
+
+Answer 2:
+{answer_b}
+
+Return valid JSON only in this shape:
+{{
+  "Comprehensiveness": {{"Winner": "Answer 1", "Explanation": "..."}},
+  "Empowerment": {{"Winner": "Answer 1", "Explanation": "..."}},
+  "Accuracy": {{"Winner": "Answer 1", "Explanation": "..."}},
+  "Relevance": {{"Winner": "Answer 1", "Explanation": "..."}},
+  "Coherence": {{"Winner": "Answer 1", "Explanation": "..."}},
+  "Clarity": {{"Winner": "Answer 1", "Explanation": "..."}},
+  "Logical": {{"Winner": "Answer 1", "Explanation": "..."}},
+  "Flexibility": {{"Winner": "Answer 1", "Explanation": "..."}},
+  "Overall Winner": "Answer 1"
+}}
