@@ -31,6 +31,20 @@ from .base import (
 
 from .prompt import GRAPH_FIELD_SEP, PROMPTS
 
+
+def _prompt_overrides(global_config: dict) -> dict:
+    if not isinstance(global_config, dict):
+        return {}
+    overrides = global_config.get("prompt_overrides")
+    return overrides if isinstance(overrides, dict) else {}
+
+
+def get_prompt(global_config: dict, key: str) -> str:
+    overrides = _prompt_overrides(global_config)
+    if key in overrides and overrides[key] is not None:
+        return str(overrides[key])
+    return str(PROMPTS[key])
+
 def chunking_by_token_size(
     content: str, overlap_token_size=128, max_token_size=1024, tiktoken_model="gpt-4o"
 ):
@@ -65,7 +79,7 @@ async def _handle_entity_summary(
     tokens = encode_string_by_tiktoken(description, model_name=tiktoken_model_name)
     if len(tokens) < summary_max_tokens:  # No need for summary
         return description
-    prompt_template = PROMPTS["summarize_entity_descriptions"]
+    prompt_template = get_prompt(global_config, "summarize_entity_descriptions")
     use_description = decode_tokens_by_tiktoken(
         tokens[:llm_max_tokens], model_name=tiktoken_model_name
     )
@@ -95,7 +109,7 @@ async def _handle_entity_additional_properties(
     tokens = encode_string_by_tiktoken(additional_properties, model_name=tiktoken_model_name)
     if len(tokens) < summary_max_tokens:  # No need for summary
         return additional_properties
-    prompt_template = PROMPTS["summarize_entity_additional_properties"]
+    prompt_template = get_prompt(global_config, "summarize_entity_additional_properties")
     use_additional_properties = decode_tokens_by_tiktoken(
         tokens[:llm_max_tokens], model_name=tiktoken_model_name
     )
@@ -125,7 +139,7 @@ async def _handle_relation_summary(
     tokens = encode_string_by_tiktoken(description, model_name=tiktoken_model_name)
     if len(tokens) < summary_max_tokens:  # No need for summary
         return description
-    prompt_template = PROMPTS["summarize_relation_descriptions"]
+    prompt_template = get_prompt(global_config, "summarize_relation_descriptions")
     use_description = decode_tokens_by_tiktoken(
         tokens[:llm_max_tokens], model_name=tiktoken_model_name
     )
@@ -155,7 +169,7 @@ async def _handle_relation_keywords_summary(
     tokens = encode_string_by_tiktoken(keywords, model_name=tiktoken_model_name)
     if len(tokens) < summary_max_tokens:  # No need for summary
         return keywords
-    prompt_template = PROMPTS["summarize_relation_keywords"]
+    prompt_template = get_prompt(global_config, "summarize_relation_keywords")
     use_keywords = decode_tokens_by_tiktoken(
         tokens[:llm_max_tokens], model_name=tiktoken_model_name
     )
@@ -411,7 +425,7 @@ async def extract_entities(
 
     ordered_chunks = list(chunks.items())
 
-    entity_extract_prompt = PROMPTS["entity_extraction"]
+    entity_extract_prompt = get_prompt(global_config, "entity_extraction")
     # We can choose the example what we want from the prompt.
     example_base = dict(
         tuple_delimiter=PROMPTS["DEFAULT_TUPLE_DELIMITER"],
@@ -429,8 +443,8 @@ async def extract_entities(
         completion_delimiter=PROMPTS["DEFAULT_COMPLETION_DELIMITER"],
         examples = example_str
     )
-    continue_prompt = PROMPTS["entity_continue_extraction"]
-    if_loop_prompt = PROMPTS["entity_if_loop_extraction"]
+    continue_prompt = get_prompt(global_config, "entity_continue_extraction")
+    if_loop_prompt = get_prompt(global_config, "entity_if_loop_extraction")
 
     already_processed = 0
     already_entities = 0
@@ -1074,7 +1088,7 @@ async def hyper_query(
     relation_context = None
     use_model_func = global_config["llm_model_func"]
 
-    kw_prompt_temp = PROMPTS["keywords_extraction"]
+    kw_prompt_temp = get_prompt(global_config, "keywords_extraction")
     kw_prompt = kw_prompt_temp.format(query=query)
 
     result = await use_model_func(kw_prompt)
@@ -1102,7 +1116,7 @@ async def hyper_query(
         # Handle parsing error
         except json.JSONDecodeError as e:
             print(f"JSON parsing error: {e}")
-            return PROMPTS["fail_response"]
+            return get_prompt(global_config, "fail_response")
     """
         Perform different actions based on keywords:
             ll_keywords: Find information based on low-level keywords.
@@ -1145,7 +1159,7 @@ async def hyper_query(
     if query_param.only_need_context:
         return context
     if context is None:
-        return PROMPTS["fail_response"]
+        return get_prompt(global_config, "fail_response")
     define_str = ""
     if entity_keywords or relation_keywords:
         """
@@ -1153,9 +1167,9 @@ async def hyper_query(
         """
         entity_keywords = entity_keywords if entity_keywords else ""
         relation_keywords = relation_keywords if relation_keywords else ""
-        define_str = PROMPTS["rag_define"]
+        define_str = get_prompt(global_config, "rag_define")
         define_str = define_str.format(ll_keywords=entity_keywords,hl_keywords=relation_keywords)
-    sys_prompt_temp = PROMPTS["rag_response"]
+    sys_prompt_temp = get_prompt(global_config, "rag_response")
     sys_prompt = sys_prompt_temp.format(
         context_data=context, response_type=query_param.response_type
     )
@@ -1194,7 +1208,7 @@ async def hyper_query_stream(
     if use_model_stream_func is None:
         raise AttributeError("llm_model_stream_func not found; streaming is unavailable.")
 
-    kw_prompt_temp = PROMPTS["keywords_extraction"]
+    kw_prompt_temp = get_prompt(global_config, "keywords_extraction")
     kw_prompt = kw_prompt_temp.format(query=query)
 
     result = await use_model_func(kw_prompt)
@@ -1222,7 +1236,7 @@ async def hyper_query_stream(
         # Handle parsing error
         except json.JSONDecodeError as e:
             print(f"JSON parsing error: {e}")
-            yield PROMPTS["fail_response"]
+            yield get_prompt(global_config, "fail_response")
             return
 
     """
@@ -1269,7 +1283,7 @@ async def hyper_query_stream(
         return
 
     if context is None:
-        yield PROMPTS["fail_response"]
+        yield get_prompt(global_config, "fail_response")
         return
 
     define_str = ""
@@ -1279,9 +1293,9 @@ async def hyper_query_stream(
         """
         entity_keywords = entity_keywords if entity_keywords else ""
         relation_keywords = relation_keywords if relation_keywords else ""
-        define_str = PROMPTS["rag_define"]
+        define_str = get_prompt(global_config, "rag_define")
         define_str = define_str.format(ll_keywords=entity_keywords,hl_keywords=relation_keywords)
-    sys_prompt_temp = PROMPTS["rag_response"]
+    sys_prompt_temp = get_prompt(global_config, "rag_response")
     sys_prompt = sys_prompt_temp.format(
         context_data=context, response_type=query_param.response_type
     )
@@ -1309,7 +1323,7 @@ async def hyper_query_lite(
     entity_context = None
     use_model_func = global_config["llm_model_func"]
 
-    kw_prompt_temp = PROMPTS["keywords_extraction"]
+    kw_prompt_temp = get_prompt(global_config, "keywords_extraction")
     kw_prompt = kw_prompt_temp.format(query=query)
 
     result = await use_model_func(kw_prompt)
@@ -1333,7 +1347,7 @@ async def hyper_query_lite(
         # Handle parsing error
         except json.JSONDecodeError as e:
             print(f"JSON parsing error: {e}")
-            return PROMPTS["fail_response"]
+            return get_prompt(global_config, "fail_response")
     """
         Perform different actions based on keywords:
             ll_keywords: Find information based on low-level keywords.
@@ -1359,16 +1373,16 @@ async def hyper_query_lite(
     if query_param.only_need_context:
         return context
     if context is None:
-        return PROMPTS["fail_response"]
+        return get_prompt(global_config, "fail_response")
     define_str = ""
     if entity_keywords:
         """
         High-level keywords serve as qualifiers to the topic information
         """
         entity_keywords = entity_keywords if entity_keywords else ""
-        define_str = PROMPTS["rag_define"]
+        define_str = get_prompt(global_config, "rag_define")
         define_str = define_str.format(ll_keywords=entity_keywords, hl_keywords="")
-    sys_prompt_temp = PROMPTS["rag_response"]
+    sys_prompt_temp = get_prompt(global_config, "rag_response")
     sys_prompt = sys_prompt_temp.format(
         context_data=context, response_type=query_param.response_type
     )
@@ -1405,7 +1419,7 @@ async def graph_query(
     检索和返回 hypergraph db 中的成对关系
     """
     use_model_func = global_config["llm_model_func"]
-    kw_prompt_temp = PROMPTS["keywords_extraction"]
+    kw_prompt_temp = get_prompt(global_config, "keywords_extraction")
     kw_prompt = kw_prompt_temp.format(query=query)
     result = await use_model_func(kw_prompt)
     try:
@@ -1430,7 +1444,7 @@ async def graph_query(
             entity_keywords = ", ".join(entity_keywords)
         except json.JSONDecodeError as e:
             print(f"JSON parsing error: {e}")
-            return PROMPTS["fail_response"]
+            return get_prompt(global_config, "fail_response")
 
     # 只处理二元关系
     def filter_pairwise_edges(edges):
@@ -1441,7 +1455,7 @@ async def graph_query(
     if relation_keywords:
         results = await relationships_vdb.query(relation_keywords, top_k=query_param.top_k)
         if not len(results):
-            return PROMPTS["fail_response"]
+            return get_prompt(global_config, "fail_response")
         edge_datas = await asyncio.gather(
             *[knowledge_hypergraph_inst.get_hyperedge(r['id_set']) for r in results]
         )
@@ -1590,14 +1604,14 @@ async def graph_query(
         if query_param.only_need_context:
             return context_string
         if context_string is None:
-            return PROMPTS["fail_response"]
+            return get_prompt(global_config, "fail_response")
         define_str = ""
         if entity_keywords or relation_keywords:
             entity_keywords = entity_keywords if entity_keywords else ""
             relation_keywords = relation_keywords if relation_keywords else ""
-            define_str = PROMPTS["rag_define"]
+            define_str = get_prompt(global_config, "rag_define")
             define_str = define_str.format(ll_keywords=entity_keywords,hl_keywords=relation_keywords)
-        sys_prompt_temp = PROMPTS["rag_response"]
+        sys_prompt_temp = get_prompt(global_config, "rag_response")
         sys_prompt = sys_prompt_temp.format(
             context_data=context_string, response_type=query_param.response_type
         )
@@ -1620,7 +1634,7 @@ async def graph_query(
             response = contextJson
         return response
     else:
-        return PROMPTS["fail_response"]
+        return get_prompt(global_config, "fail_response")
 
 
 def combine_contexts(relation_context, entity_context):
@@ -1708,7 +1722,7 @@ async def naive_query(
     use_model_func = global_config["llm_model_func"]
     results = await chunks_vdb.query(query, top_k=query_param.top_k)
     if not len(results):
-        return PROMPTS["fail_response"]
+        return get_prompt(global_config, "fail_response")
     chunks_ids = [r["id"] for r in results]
     chunks = await text_chunks_db.get_by_ids(chunks_ids)
 
@@ -1721,7 +1735,7 @@ async def naive_query(
     section = "--New Chunk--\n".join([c["content"] for c in maybe_trun_chunks])
     if query_param.only_need_context:
         return section
-    sys_prompt_temp = PROMPTS["naive_rag_response"]
+    sys_prompt_temp = get_prompt(global_config, "naive_rag_response")
     sys_prompt = sys_prompt_temp.format(
         content_data=section, response_type=query_param.response_type
     )
@@ -1757,7 +1771,7 @@ async def llm_query(
     只调用 LLM，不进行任何数据查询。
     """
     use_model_func = global_config["llm_model_func"]
-    sys_prompt_temp = PROMPTS["rag_response"]
+    sys_prompt_temp = get_prompt(global_config, "rag_response")
     sys_prompt = sys_prompt_temp.format(
         context_data="", response_type=query_param.response_type
     )
@@ -1802,7 +1816,7 @@ async def hyper_query_lite_stream(
     if use_model_stream_func is None:
         raise AttributeError("llm_model_stream_func not found; streaming is unavailable.")
 
-    kw_prompt_temp = PROMPTS["keywords_extraction"]
+    kw_prompt_temp = get_prompt(global_config, "keywords_extraction")
     kw_prompt = kw_prompt_temp.format(query=query)
 
     result = await use_model_func(kw_prompt)
@@ -1824,7 +1838,7 @@ async def hyper_query_lite_stream(
             entity_keywords = keywords_data.get("low_level_keywords", [])
             entity_keywords = ", ".join(entity_keywords)
         except json.JSONDecodeError as e:
-            yield PROMPTS["fail_response"]
+            yield get_prompt(global_config, "fail_response")
             return
 
     if entity_keywords:
@@ -1843,14 +1857,14 @@ async def hyper_query_lite_stream(
         return
 
     if context is None:
-        yield PROMPTS["fail_response"]
+        yield get_prompt(global_config, "fail_response")
         return
 
     define_str = ""
     if entity_keywords:
-        define_str = PROMPTS["rag_define"].format(ll_keywords=entity_keywords, hl_keywords="")
+        define_str = get_prompt(global_config, "rag_define").format(ll_keywords=entity_keywords, hl_keywords="")
 
-    sys_prompt = PROMPTS["rag_response"].format(
+    sys_prompt = get_prompt(global_config, "rag_response").format(
         context_data=context,
         response_type=query_param.response_type,
     )
@@ -1884,7 +1898,7 @@ async def naive_query_stream(
 
     results = await chunks_vdb.query(query, top_k=query_param.top_k)
     if not len(results):
-        yield PROMPTS["fail_response"]
+        yield get_prompt(global_config, "fail_response")
         return
 
     chunks_ids = [r["id"] for r in results]
@@ -1902,7 +1916,7 @@ async def naive_query_stream(
         yield section or ""
         return
 
-    sys_prompt = PROMPTS["naive_rag_response"].format(
+    sys_prompt = get_prompt(global_config, "naive_rag_response").format(
         content_data=section,
         response_type=query_param.response_type,
     )
@@ -1931,7 +1945,7 @@ async def llm_query_stream(
     if use_model_stream_func is None:
         raise AttributeError("llm_model_stream_func not found; streaming is unavailable.")
 
-    sys_prompt = PROMPTS["rag_response"].format(
+    sys_prompt = get_prompt(global_config, "rag_response").format(
         context_data="",
         response_type=query_param.response_type,
     )
@@ -1946,4 +1960,3 @@ async def llm_query_stream(
         if tok:
             yield tok
     return
-

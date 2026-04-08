@@ -42,7 +42,7 @@ const DatabaseSelector: React.FC<DatabaseSelectorProps> = ({
     disabled = false
 }) => {
     const { t } = useTranslation();
-    
+
     // 如果没有提供placeholder，使用默认的国际化文本
     const defaultPlaceholder = placeholder || t('database.select_database_placeholder');
 

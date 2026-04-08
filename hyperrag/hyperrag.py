@@ -103,9 +103,13 @@ class HyperRAG:
 
     # extension
     addon_params: dict = field(default_factory=dict)
+    prompt_overrides: dict = field(default_factory=dict)
     convert_response_to_json_func: callable = convert_response_to_json
 
     def __post_init__(self):
+        if not os.path.exists(self.working_dir):
+            os.makedirs(self.working_dir, exist_ok=True)
+
         log_file = os.path.join(self.working_dir, "HyperRAG.log")
         set_logger(log_file)
         logger.setLevel(self.log_level)
@@ -114,10 +118,6 @@ class HyperRAG:
 
         _print_config = ",\n  ".join([f"{k} = {v}" for k, v in asdict(self).items()])
         logger.debug(f"HyperRAG init with param:\n  {_print_config}\n")
-
-        if not os.path.exists(self.working_dir):
-            logger.info(f"Creating working directory {self.working_dir}")
-            os.makedirs(self.working_dir)
 
         self.full_docs = self.key_string_value_json_storage_cls(
             namespace="full_docs", global_config=asdict(self)

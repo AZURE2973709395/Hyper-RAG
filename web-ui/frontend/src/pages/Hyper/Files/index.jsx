@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 // 服务器URL配置
 import { SERVER_URL } from '../../../utils/index'
+import { experimentApi } from '../../Experiments/api'
 
 const DocumentManager = () => {
   const { t } = useTranslation();
@@ -17,6 +18,22 @@ const DocumentManager = () => {
   const [progressDetails, setProgressDetails] = useState({});
   const [logs, setLogs] = useState([]);
   const [showLogs, setShowLogs] = useState(false);
+  const [chunkSize, setChunkSize] = useState(1000);
+  const [chunkOverlap, setChunkOverlap] = useState(200);
+  const [llmProfiles, setLlmProfiles] = useState([]);
+  const [embeddingProfiles, setEmbeddingProfiles] = useState([]);
+  const [promptProfiles, setPromptProfiles] = useState([]);
+  const [configDefaults, setConfigDefaults] = useState(null);
+  const [configSelection, setConfigSelection] = useState({
+    llm_profile_id: '',
+    embedding_profile_id: '',
+    prompt_profile_id: '',
+  });
+  const [resolvedSnapshot, setResolvedSnapshot] = useState(null);
+  const [knowledgeProfiles, setKnowledgeProfiles] = useState({});
+  const [configLoading, setConfigLoading] = useState(false);
+  const [configResolving, setConfigResolving] = useState(false);
+  const [configError, setConfigError] = useState('');
   const fileInputRef = useRef(null);
   const wsRef = useRef(null);
   const logsEndRef = useRef(null);
@@ -25,6 +42,7 @@ const DocumentManager = () => {
   useEffect(() => {
     fetchFiles();
     connectWebSocket();
+    loadConfigAssets();
 
     // 清理函数
     return () => {
@@ -158,6 +176,132 @@ const DocumentManager = () => {
     }
   };
 
+  const getDefaultPromptProfileId = (defaultsValue = configDefaults) => {
+    const bindings = defaultsValue?.default_prompt_bindings || {};
+    return bindings.hyperrag_insert || bindings['04_knowledge_build'] || '';
+  };
+
+  const loadConfigAssets = async () => {
+    setConfigLoading(true);
+    try {
+      const [llms, embeddings, prompts, defaultsData] = await Promise.all([
+        experimentApi.getLLMProfiles(),
+        experimentApi.getEmbeddingProfiles(),
+        experimentApi.getPromptProfiles(),
+        experimentApi.getConfigDefaults(),
+      ]);
+      setLlmProfiles(llms);
+      setEmbeddingProfiles(embeddings);
+      setPromptProfiles(prompts.filter(item => item.target_family === 'hyperrag_insert'));
+      setConfigDefaults(defaultsData);
+      setConfigSelection(prev => ({
+        llm_profile_id: prev.llm_profile_id || defaultsData?.default_llm_profile_id || '',
+        embedding_profile_id:
+          prev.embedding_profile_id || defaultsData?.default_embedding_profile_id || '',
+        prompt_profile_id: prev.prompt_profile_id || getDefaultPromptProfileId(defaultsData),
+      }));
+      setConfigError('');
+    } catch (error) {
+      console.error('加载配置中心失败:', error);
+      setConfigError(error instanceof Error ? error.message : '配置中心加载失败');
+    } finally {
+      setConfigLoading(false);
+    }
+  };
+
+  const getSelectedDatabaseNames = () => {
+    const names = new Set(
+      files
+        .filter(file => selectedFiles.has(file.file_id))
+        .map(file => file.database_name)
+        .filter(Boolean)
+    );
+    return Array.from(names);
+  };
+
+  const loadKnowledgeProfilesForSelection = async (databaseNames) => {
+    if (!databaseNames.length) {
+      setKnowledgeProfiles({});
+      return;
+    }
+    try {
+      const entries = await Promise.all(
+        databaseNames.map(async (databaseName) => [
+          databaseName,
+          await experimentApi.getDatabaseKnowledgeProfile(databaseName),
+        ])
+      );
+      setKnowledgeProfiles(Object.fromEntries(entries));
+    } catch (error) {
+      console.error('加载知识库画像失败:', error);
+      setKnowledgeProfiles({});
+    }
+  };
+
+  const isEmbeddingProfileCompatibleWithKnowledge = (profile, knowledgeProfile) => {
+    const detectedEmbedding = knowledgeProfile?.profile?.embedding || knowledgeProfile?.detected_embedding;
+    if (!detectedEmbedding) {
+      return true;
+    }
+    if (
+      detectedEmbedding.model_name &&
+      detectedEmbedding.base_url &&
+      profile.model_name &&
+      profile.base_url
+    ) {
+      return (
+        profile.model_name === detectedEmbedding.model_name &&
+        profile.base_url === detectedEmbedding.base_url &&
+        profile.embedding_dim === detectedEmbedding.embedding_dim
+      );
+    }
+    return profile.embedding_dim === detectedEmbedding.embedding_dim;
+  };
+
+  const getCompatibleEmbeddingProfiles = () => {
+    const databaseNames = getSelectedDatabaseNames();
+    if (databaseNames.length === 0) {
+      return embeddingProfiles;
+    }
+    return embeddingProfiles.filter(profile =>
+      databaseNames.every(databaseName =>
+        isEmbeddingProfileCompatibleWithKnowledge(profile, knowledgeProfiles[databaseName])
+      )
+    );
+  };
+
+  const isCurrentEmbeddingCompatible = () => {
+    if (selectedFiles.size === 0) {
+      return true;
+    }
+    const selectedProfile = embeddingProfiles.find(
+      profile => profile.embedding_profile_id === configSelection.embedding_profile_id
+    );
+    if (!selectedProfile) {
+      return false;
+    }
+    return getSelectedDatabaseNames().every(databaseName =>
+      isEmbeddingProfileCompatibleWithKnowledge(selectedProfile, knowledgeProfiles[databaseName])
+    );
+  };
+
+  const resolveEmbedSnapshot = async (selection = configSelection) => {
+    setConfigResolving(true);
+    try {
+      const resolved = await experimentApi.resolveConfigSelection('file_embed', selection);
+      setResolvedSnapshot(resolved.data);
+      setConfigError('');
+      return resolved.data;
+    } catch (error) {
+      console.error('解析嵌入快照失败:', error);
+      setConfigError(error instanceof Error ? error.message : '嵌入快照解析失败');
+      setResolvedSnapshot(null);
+      throw error;
+    } finally {
+      setConfigResolving(false);
+    }
+  };
+
   const fetchFiles = async () => {
     try {
       const response = await fetch(`${SERVER_URL}/files`);
@@ -172,6 +316,39 @@ const DocumentManager = () => {
     setNotification({ message, type });
     setTimeout(() => setNotification(null), 3000);
   };
+
+  useEffect(() => {
+    loadKnowledgeProfilesForSelection(getSelectedDatabaseNames());
+  }, [selectedFiles, files]);
+
+  useEffect(() => {
+    if (!configDefaults) {
+      return;
+    }
+    const compatibleProfiles = getCompatibleEmbeddingProfiles();
+    if (
+      compatibleProfiles.length > 0 &&
+      !compatibleProfiles.some(
+        profile => profile.embedding_profile_id === configSelection.embedding_profile_id
+      )
+    ) {
+      setConfigSelection(prev => ({
+        ...prev,
+        embedding_profile_id: compatibleProfiles[0].embedding_profile_id,
+      }));
+    }
+  }, [knowledgeProfiles, embeddingProfiles, configDefaults]);
+
+  useEffect(() => {
+    if (!configSelection.llm_profile_id || !configSelection.embedding_profile_id) {
+      return;
+    }
+    resolveEmbedSnapshot(configSelection).catch(() => {});
+  }, [
+    configSelection.llm_profile_id,
+    configSelection.embedding_profile_id,
+    configSelection.prompt_profile_id,
+  ]);
 
   const handleFileSelect = (event) => {
     const selectedFiles = Array.from(event.target.files);
@@ -259,6 +436,11 @@ return;
       return;
     }
 
+    if (!isCurrentEmbeddingCompatible()) {
+      showNotification('当前 Embedding 配置与所选知识库不兼容，请先切换为兼容配置。', 'error');
+      return;
+    }
+
     setIsEmbedding(true);
     setEmbeddingProgress({});
     setProgressDetails({});
@@ -266,6 +448,7 @@ return;
     setShowLogs(true); // 显示日志面板
 
     try {
+      const resolved = resolvedSnapshot || (await resolveEmbedSnapshot(configSelection));
       const response = await fetch(`${SERVER_URL}/files/embed-with-progress`, {
         method: 'POST',
         headers: {
@@ -273,8 +456,10 @@ return;
         },
         body: JSON.stringify({
           file_ids: Array.from(selectedFiles),
-          chunk_size: 1000,
-          chunk_overlap: 200
+          chunk_size: chunkSize,
+          chunk_overlap: chunkOverlap,
+          config_selection: configSelection,
+          resolved_snapshot: resolved,
         }),
       });
 
@@ -394,8 +579,8 @@ return '0 Bytes';
               </button>
               <button
                 onClick={handleEmbedDocuments}
-                disabled={selectedFiles.size === 0 || isEmbedding}
-                className={`border-0 px-6 py-2 text-sm font-medium rounded-lg transition-all ${selectedFiles.size === 0 || isEmbedding
+                disabled={selectedFiles.size === 0 || isEmbedding || configResolving || !isCurrentEmbeddingCompatible()}
+                className={`border-0 px-6 py-2 text-sm font-medium rounded-lg transition-all ${selectedFiles.size === 0 || isEmbedding || configResolving || !isCurrentEmbeddingCompatible()
                   ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
                   : 'bg-blue-600 hover:bg-blue-700 text-white shadow-lg hover:shadow-xl'
                   }`}
@@ -593,12 +778,84 @@ return '0 Bytes';
         {selectedFiles.size > 0 && !isEmbedding && (
           <div className="bg-white rounded-xl shadow-lg p-6 mt-6">
             <h3 className="text-lg font-semibold text-gray-900 mb-4">{t('files.embedding_settings')}</h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">LLM 配置</label>
+                <select
+                  value={configSelection.llm_profile_id}
+                  disabled={configLoading}
+                  onChange={(e) =>
+                    setConfigSelection(prev => ({
+                      ...prev,
+                      llm_profile_id: e.target.value,
+                    }))
+                  }
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  {llmProfiles.map(profile => (
+                    <option key={profile.llm_profile_id} value={profile.llm_profile_id}>
+                      {profile.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Embedding 配置</label>
+                <select
+                  value={configSelection.embedding_profile_id}
+                  disabled={configLoading}
+                  onChange={(e) =>
+                    setConfigSelection(prev => ({
+                      ...prev,
+                      embedding_profile_id: e.target.value,
+                    }))
+                  }
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  {(getCompatibleEmbeddingProfiles().length > 0 ||
+                  getSelectedDatabaseNames().every(
+                    databaseName =>
+                      !knowledgeProfiles[databaseName]?.profile?.embedding &&
+                      !knowledgeProfiles[databaseName]?.detected_embedding
+                  )
+                    ? getCompatibleEmbeddingProfiles()
+                    : embeddingProfiles
+                  ).map(profile => (
+                    <option key={profile.embedding_profile_id} value={profile.embedding_profile_id}>
+                      {profile.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Prompt 配置</label>
+                <select
+                  value={configSelection.prompt_profile_id}
+                  disabled={configLoading}
+                  onChange={(e) =>
+                    setConfigSelection(prev => ({
+                      ...prev,
+                      prompt_profile_id: e.target.value,
+                    }))
+                  }
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  {promptProfiles.map(profile => (
+                    <option key={profile.prompt_profile_id} value={profile.prompt_profile_id}>
+                      {profile.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">{t('files.chunk_size')}</label>
                 <input
                   type="number"
-                  defaultValue={1000}
+                  value={chunkSize}
+                  onChange={(e) => setChunkSize(Number(e.target.value) || 0)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
@@ -606,11 +863,97 @@ return '0 Bytes';
                 <label className="block text-sm font-medium text-gray-700 mb-2">{t('files.overlap_length')}</label>
                 <input
                   type="number"
-                  defaultValue={200}
+                  value={chunkOverlap}
+                  onChange={(e) => setChunkOverlap(Number(e.target.value) || 0)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
             </div>
+
+            <div className="mt-4 flex flex-wrap gap-3 text-xs text-gray-600">
+              <span
+                className={`px-3 py-1 rounded-full font-medium ${
+                  isCurrentEmbeddingCompatible()
+                    ? 'bg-emerald-100 text-emerald-700'
+                    : 'bg-red-100 text-red-700'
+                }`}
+              >
+                兼容状态: {isCurrentEmbeddingCompatible() ? '已匹配' : '不兼容'}
+              </span>
+              <span className="px-3 py-1 rounded-full bg-gray-100 text-gray-700">
+                目标数据库: {getSelectedDatabaseNames().join(', ') || '未选择'}
+              </span>
+              {configResolving && (
+                <span className="px-3 py-1 rounded-full bg-blue-100 text-blue-700">
+                  解析快照中...
+                </span>
+              )}
+            </div>
+
+            <div className="mt-4 rounded-lg bg-gray-50 p-4 space-y-3">
+              <div className="text-sm font-medium text-gray-800">
+                本次将写入数据库: {getSelectedDatabaseNames().join(', ') || '未选择'}
+              </div>
+              <div className="text-sm text-gray-600">
+                知识库配置快照将保存到每个数据库目录下的 `knowledge_profile.json` 与 `last_embed_job.json`
+              </div>
+              {resolvedSnapshot && (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div className="rounded-lg bg-white p-3">
+                    <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">实际 LLM</div>
+                    <div className="mt-1 text-sm text-gray-800">
+                      {resolvedSnapshot?.llm?.model_name || '未解析'}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-white p-3">
+                    <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">实际 Embedding</div>
+                    <div className="mt-1 text-sm text-gray-800">
+                      {resolvedSnapshot?.embedding?.model_name || '未解析'}
+                      {resolvedSnapshot?.embedding?.embedding_dim
+                        ? ` / ${resolvedSnapshot.embedding.embedding_dim}维`
+                        : ''}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-white p-3">
+                    <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">Prompt 来源</div>
+                    <div className="mt-1 text-sm text-gray-800">
+                      {resolvedSnapshot?.source_assets?.prompt_profile?.name || '默认/未绑定'}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {getSelectedDatabaseNames().length > 0 && (
+              <div className="mt-4 space-y-2">
+                {getSelectedDatabaseNames().map(databaseName => {
+                  const profile = knowledgeProfiles[databaseName];
+                  const detectedEmbedding = profile?.profile?.embedding || profile?.detected_embedding;
+                  return (
+                    <div
+                      key={databaseName}
+                      className="rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm text-gray-700"
+                    >
+                      <div className="font-medium text-gray-900">{databaseName}</div>
+                      <div className="mt-1 text-xs text-gray-500">
+                        画像状态: {profile?.status || 'unknown'}
+                        {detectedEmbedding
+                          ? `，Embedding: ${detectedEmbedding.model_name || '未知模型'}${
+                              detectedEmbedding.embedding_dim ? ` / ${detectedEmbedding.embedding_dim}维` : ''
+                            }`
+                          : '，尚未检测到已有向量配置'}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {configError && (
+              <div className="mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                {configError}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -619,4 +962,3 @@ return '0 Bytes';
 };
 
 export default DocumentManager;
-
