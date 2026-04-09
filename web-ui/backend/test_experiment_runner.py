@@ -31,6 +31,8 @@ class FakeHyperRAG:
 
     def __init__(self, working_dir, llm_model_func=None, embedding_func=None, **kwargs):
         self.working_dir = Path(working_dir)
+        self.llm_model_func = llm_model_func
+        self.embedding_func = embedding_func
         if self.require_existing_working_dir and not self.working_dir.exists():
             raise FileNotFoundError(2, "No such file or directory", str(self.working_dir / "HyperRAG.log"))
         self.working_dir.mkdir(parents=True, exist_ok=True)
@@ -72,11 +74,24 @@ class FakeEmbeddingFunc:
 
 fake_utils.EmbeddingFunc = FakeEmbeddingFunc
 
+_original_hyperrag = sys.modules.get("hyperrag")
+_original_hyperrag_utils = sys.modules.get("hyperrag.utils")
 sys.modules["hyperrag"] = fake_hyperrag
 sys.modules["hyperrag.utils"] = fake_utils
 
 import experiment_runner as experiment_runner_module
 experiment_runner_module = importlib.reload(experiment_runner_module)
+
+if _original_hyperrag is not None:
+    sys.modules["hyperrag"] = _original_hyperrag
+else:
+    sys.modules.pop("hyperrag", None)
+
+if _original_hyperrag_utils is not None:
+    sys.modules["hyperrag.utils"] = _original_hyperrag_utils
+else:
+    sys.modules.pop("hyperrag.utils", None)
+
 ExperimentRunner = experiment_runner_module.ExperimentRunner
 from experiment_store import ExperimentStore
 
@@ -146,6 +161,22 @@ class ExperimentRunnerTest(unittest.IsolatedAsyncioTestCase):
         raw_path = Path(dataset["paths"]["raw"]) / "sample.jsonl"
         raw_path.write_text(
             "\n".join([f'{{"context": "{context}"}}' for context in contexts]),
+            encoding="utf-8",
+        )
+        self.store.add_dataset_file(
+            dataset["dataset_id"],
+            filename="sample.jsonl",
+            saved_path=raw_path,
+            size_bytes=raw_path.stat().st_size,
+            file_type="jsonl",
+        )
+        return dataset
+
+    def create_dataset_with_items(self, name: str, items: list[dict]):
+        dataset = self.store.create_dataset(name, source_type="jsonl")
+        raw_path = Path(dataset["paths"]["raw"]) / "sample.jsonl"
+        raw_path.write_text(
+            "\n".join(json.dumps(item, ensure_ascii=False) for item in items),
             encoding="utf-8",
         )
         self.store.add_dataset_file(
@@ -445,6 +476,52 @@ class ExperimentRunnerTest(unittest.IsolatedAsyncioTestCase):
             any("embedding profile changed" in log["message"] for log in run_state["logs"])
         )
 
+    async def test_hyperrag_llm_wrapper_allows_internal_max_tokens_override(self):
+        seen = {}
+
+        async def recorder_llm(prompt, **kwargs):
+            seen["prompt"] = prompt
+            seen["kwargs"] = dict(kwargs)
+            return "ok"
+
+        runner = ExperimentRunner(self.store, recorder_llm, fake_embedding, load_settings)
+        dataset = self.create_dataset_with_jsonl("llm-wrapper", ["alpha"])
+        run = self.store.create_run(
+            dataset["dataset_id"],
+            "paper_reproduce",
+            "llm-wrapper-run",
+            {
+                "stage_configs": {
+                    "04_knowledge_build": {
+                        "params": {
+                            "batch_size": 1,
+                            "chunk_token_size": 512,
+                            "chunk_overlap_token_size": 32,
+                        },
+                        "model": {
+                            "model_name": "qwen-long",
+                            "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+                            "max_tokens": 4096,
+                            "temperature": 0.3,
+                        },
+                    }
+                }
+            },
+        )
+
+        hyperrag = runner._build_run_hyperrag(
+            run,
+            stage_id="04_knowledge_build",
+            working_dir=Path(run["paths"]["root"]) / "hyperrag_workdir",
+        )
+        await hyperrag.llm_model_func("probe", max_tokens=256)
+
+        self.assertEqual(seen["prompt"], "probe")
+        self.assertEqual(seen["kwargs"]["max_tokens"], 256)
+        self.assertEqual(seen["kwargs"]["model_name"], "qwen-long")
+        self.assertEqual(seen["kwargs"]["base_url"], "https://dashscope.aliyuncs.com/compatible-mode/v1")
+        self.assertEqual(seen["kwargs"]["temperature"], 0.3)
+
     async def test_continue_all_reaches_success_after_eval_and_summary(self):
         dataset = self.create_dataset_with_jsonl("full-pipeline", ["alpha"])
         run = self.store.create_run(
@@ -494,6 +571,102 @@ class ExperimentRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("07_scoring_summary.json", artifact_names)
         self.assertIn("08_selection_summary.json", artifact_names)
         self.assertIn("09_run_summary.json", artifact_names)
+
+    async def test_normalization_extracts_benchmark_eval_samples(self):
+        dataset = self.create_dataset_with_items(
+            "hotpot-benchmark",
+            [
+                {
+                    "id": "hotpot-1",
+                    "question_text": "Who wrote the novel and what year was it published?",
+                    "answer_text": "Example Answer",
+                    "answerable": True,
+                    "dataset": "hotpotqa",
+                    "contexts": [
+                        {
+                            "wikipedia_title": "Doc A",
+                            "paragraph_text": "Doc A says the novel was written by Alice Example.",
+                            "is_supporting": True,
+                        },
+                        {
+                            "wikipedia_title": "Doc B",
+                            "paragraph_text": "Doc B says it was published in 1999.",
+                            "is_supporting": True,
+                        },
+                    ],
+                }
+            ],
+        )
+        run = self.store.create_run(dataset["dataset_id"], "paper_reproduce", "hotpot-run", {"auto_continue": False})
+
+        await self.runner.start_run(run["run_id"], mode="auto")
+        await self.wait_for_run(run["run_id"])
+
+        eval_samples_path = Path(run["paths"]["artifacts"]) / "02_eval_samples.json"
+        normalized_path = Path(dataset["paths"]["normalized"]) / "normalized.jsonl"
+        dataset_state = self.store.get_dataset(dataset["dataset_id"])
+
+        self.assertTrue(eval_samples_path.exists())
+        self.assertTrue(normalized_path.exists())
+        eval_samples = json.loads(eval_samples_path.read_text(encoding="utf-8"))
+        self.assertEqual(len(eval_samples), 1)
+        self.assertEqual(eval_samples[0]["question"], "Who wrote the novel and what year was it published?")
+        self.assertEqual(eval_samples[0]["answers"], ["Example Answer"])
+        self.assertIn("Alice Example", eval_samples[0]["reference_context"])
+        self.assertEqual(dataset_state["normalized_summary"]["eval_sample_count"], 1)
+
+    async def test_benchmark_questions_bypass_question_generation_and_emit_auto_metrics(self):
+        dataset = self.create_dataset_with_items(
+            "legal-benchmark",
+            [
+                {
+                    "_id": "legal-1",
+                    "input": "What is the governing law?",
+                    "context": "This agreement shall be governed by the laws of California.",
+                    "answers": ["California law"],
+                    "label": "legal",
+                }
+            ],
+        )
+        run = self.store.create_run(
+            dataset["dataset_id"],
+            "paper_reproduce",
+            "legal-benchmark-run",
+            {
+                "build_batch_size": 1,
+                "response_batch_size": 1,
+                "answer_modes": ["hyper", "naive"],
+                "auto_continue": False,
+                "eval_batch_size": 1,
+            },
+        )
+
+        await self.runner.start_run(run["run_id"], mode="auto")
+        await self.wait_for_run(run["run_id"])
+        await self.runner.continue_all(run["run_id"])
+        await self.wait_for_run(run["run_id"])
+        await self.runner.continue_all(run["run_id"])
+        await self.wait_for_run(run["run_id"])
+        await self.runner.continue_all(run["run_id"])
+        await self.wait_for_run(run["run_id"])
+
+        run_state = self.store.get_run(run["run_id"])
+        step2_state = self.store.get_stage(run["run_id"], "05_question_generation")
+        scoring_summary = json.loads(
+            (Path(run["paths"]["artifacts"]) / "07_scoring_summary.json").read_text(encoding="utf-8")
+        )
+        questions = json.loads((Path(run["paths"]["artifacts"]) / "05_questions.json").read_text(encoding="utf-8"))
+        gold_answers = json.loads((Path(run["paths"]["artifacts"]) / "05_gold_answers.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(step2_state["status"], "SUCCESS")
+        self.assertEqual(step2_state["metrics"]["question_source"], "dataset_gold")
+        self.assertEqual(questions, ["What is the governing law?"])
+        self.assertEqual(gold_answers, [["California law"]])
+        self.assertTrue(scoring_summary["automatic_metrics"]["available"])
+        self.assertIn("hyper", scoring_summary["automatic_metrics"]["by_mode"])
+        self.assertIn("naive", scoring_summary["response_stats"])
+        self.assertEqual(run_state["status"], "SUCCESS")
+        self.assertIsNone(run_state["current_stage"])
 
 
 if __name__ == "__main__":

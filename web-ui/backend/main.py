@@ -976,10 +976,7 @@ hyperrag_working_dir = "hyperrag_cache"
 
 
 def load_backend_settings():
-    if os.path.exists(SETTINGS_FILE):
-        with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
-    return {
+    settings = {
         "apiKey": "",
         "modelProvider": "openai",
         "modelName": "gpt-4o-mini",
@@ -990,6 +987,30 @@ def load_backend_settings():
         "embeddingModel": DEFAULT_EMBEDDING_MODEL,
         "embeddingDim": DEFAULT_EMBEDDING_DIM,
     }
+    if os.path.exists(SETTINGS_FILE):
+        with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+            settings.update(json.load(f))
+
+    settings["apiKey"] = (
+        settings.get("apiKey")
+        or os.environ.get("DASHSCOPE_API_KEY")
+        or os.environ.get("OPENAI_API_KEY")
+        or ""
+    )
+    settings["baseUrl"] = os.environ.get("OPENAI_BASE_URL") or settings.get("baseUrl") or "https://api.openai.com/v1"
+    settings["modelName"] = os.environ.get("HYPERRAG_MODEL_NAME") or settings.get("modelName") or "gpt-4o-mini"
+    settings["embeddingModel"] = (
+        os.environ.get("HYPERRAG_EMBEDDING_MODEL")
+        or settings.get("embeddingModel")
+        or DEFAULT_EMBEDDING_MODEL
+    )
+    try:
+        settings["embeddingDim"] = int(
+            os.environ.get("HYPERRAG_EMBEDDING_DIM") or settings.get("embeddingDim") or DEFAULT_EMBEDDING_DIM
+        )
+    except (TypeError, ValueError):
+        settings["embeddingDim"] = DEFAULT_EMBEDDING_DIM
+    return settings
 
 
 config_center_service = ConfigCenterService(
@@ -1839,6 +1860,13 @@ class WebSocketLogHandler(logging.Handler):
     def __init__(self, connection_manager):
         super().__init__()
         self.connection_manager = connection_manager
+
+    def _schedule_log_payload(self, payload: Dict[str, Any]):
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        loop.create_task(self.connection_manager.send_log_message(payload))
         
     def emit(self, record):
         try:
@@ -1846,8 +1874,7 @@ class WebSocketLogHandler(logging.Handler):
             context = get_logging_context()
             run_id = getattr(record, "run_id", None) or context.get("run_id")
             stage_id = getattr(record, "stage_id", None) or context.get("stage_id")
-            # 异步发送日志消息
-            asyncio.create_task(self.connection_manager.send_log_message({
+            self._schedule_log_payload({
                 "type": "log",
                 "level": record.levelname,
                 "message": log_message,
@@ -1855,7 +1882,7 @@ class WebSocketLogHandler(logging.Handler):
                 "logger_name": record.name,
                 "run_id": run_id,
                 "stage_id": stage_id,
-            }))
+            })
         except Exception:
             pass  # 避免日志处理器自身错误影响主程序
 
@@ -1865,6 +1892,13 @@ class WebSocketStreamHandler:
         self.connection_manager = connection_manager
         self.stream_type = stream_type
         self.original_stream = sys.stdout if stream_type == "stdout" else sys.stderr
+
+    def _schedule_log_payload(self, payload: Dict[str, Any]):
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        loop.create_task(self.connection_manager.send_log_message(payload))
         
     def write(self, message):
         # 同时写入原始流
@@ -1874,7 +1908,7 @@ class WebSocketStreamHandler:
         # 发送到WebSocket（去除空行）
         if message.strip():
             context = get_logging_context()
-            asyncio.create_task(self.connection_manager.send_log_message({
+            self._schedule_log_payload({
                 "type": "console",
                 "level": "ERROR" if self.stream_type == "stderr" else "INFO",
                 "message": message.strip(),
@@ -1882,7 +1916,7 @@ class WebSocketStreamHandler:
                 "source": self.stream_type,
                 "run_id": context.get("run_id"),
                 "stage_id": context.get("stage_id"),
-            }))
+            })
     
     def flush(self):
         self.original_stream.flush()

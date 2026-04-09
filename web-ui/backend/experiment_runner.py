@@ -14,6 +14,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from hyperrag import HyperRAG, QueryParam
 from hyperrag.utils import EmbeddingFunc
 
+from experiment_dataset_adapter import compute_answer_match_metrics, normalize_jsonl_item
 from experiment_store import ExperimentStore
 from logging_context import scoped_logging_context
 
@@ -335,6 +336,43 @@ def _answer_to_text(result: Any) -> str:
     if result is None:
         return ""
     return str(result)
+
+
+def _result_collection_stats(entries: List[Dict[str, Any]]) -> Dict[str, Any]:
+    if not entries:
+        return {
+            "response_count": 0,
+            "avg_answer_length": 0.0,
+            "avg_entity_count": 0.0,
+            "avg_hyperedge_count": 0.0,
+            "avg_text_unit_count": 0.0,
+        }
+
+    answer_lengths: List[int] = []
+    entity_counts: List[int] = []
+    hyperedge_counts: List[int] = []
+    text_unit_counts: List[int] = []
+
+    for entry in entries:
+        result = entry.get("result")
+        answer_lengths.append(len(_answer_to_text(result)))
+        if isinstance(result, dict):
+            entity_counts.append(len(result.get("entities") or []))
+            hyperedge_counts.append(len(result.get("hyperedges") or []))
+            text_unit_counts.append(len(result.get("text_units") or []))
+        else:
+            entity_counts.append(0)
+            hyperedge_counts.append(0)
+            text_unit_counts.append(0)
+
+    count = len(entries)
+    return {
+        "response_count": count,
+        "avg_answer_length": round(sum(answer_lengths) / count, 2),
+        "avg_entity_count": round(sum(entity_counts) / count, 2),
+        "avg_hyperedge_count": round(sum(hyperedge_counts) / count, 2),
+        "avg_text_unit_count": round(sum(text_unit_counts) / count, 2),
+    }
 
 
 class ExperimentRunner:
@@ -993,6 +1031,12 @@ class ExperimentRunner:
     def _stage_artifact_path(self, run: Dict[str, Any], artifact_name: str) -> Path:
         return Path(run["paths"]["artifacts"]) / artifact_name
 
+    def _eval_samples_path(self, run: Dict[str, Any]) -> Path:
+        return self._stage_artifact_path(run, "02_eval_samples.json")
+
+    def _gold_answers_path(self, run: Dict[str, Any]) -> Path:
+        return self._stage_artifact_path(run, "05_gold_answers.json")
+
     def _run_working_dir(self, run: Dict[str, Any]) -> Path:
         return Path(run["paths"]["root"]) / "hyperrag_workdir"
 
@@ -1034,6 +1078,14 @@ class ExperimentRunner:
         modes = [str(item).strip() for item in params.get("answer_modes", []) if str(item).strip()]
         return modes or ["hyper"]
 
+    def _merge_stage_llm_kwargs(self, model_config: Dict[str, Any], override: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        merged = dict(override or {})
+        merged.setdefault("model_name", model_config.get("model_name"))
+        merged.setdefault("base_url", model_config.get("base_url"))
+        merged.setdefault("max_tokens", model_config.get("max_tokens"))
+        merged.setdefault("temperature", model_config.get("temperature"))
+        return merged
+
     async def _call_stage_llm(
         self,
         run: Dict[str, Any],
@@ -1048,10 +1100,7 @@ class ExperimentRunner:
             prompt,
             system_prompt=system_prompt,
             history_messages=history_messages or [],
-            model_name=model_config.get("model_name"),
-            base_url=model_config.get("base_url"),
-            max_tokens=model_config.get("max_tokens"),
-            temperature=model_config.get("temperature"),
+            **self._merge_stage_llm_kwargs(model_config),
         )
 
     def _build_run_hyperrag(self, run: Dict[str, Any], *, stage_id: str, working_dir: Path) -> HyperRAG:
@@ -1064,11 +1113,7 @@ class ExperimentRunner:
                 prompt,
                 system_prompt=system_prompt,
                 history_messages=history_messages,
-                model_name=model_config.get("model_name"),
-                base_url=model_config.get("base_url"),
-                max_tokens=model_config.get("max_tokens"),
-                temperature=model_config.get("temperature"),
-                **kwargs,
+                **self._merge_stage_llm_kwargs(model_config, kwargs),
             ),
             "embedding_func": self._build_run_embedding_func(run, stage_id=stage_id),
             "chunk_token_size": _coerce_int(params.get("chunk_token_size"), default=1200, minimum=50),
@@ -1482,6 +1527,8 @@ class ExperimentRunner:
         dataset = self.store.get_dataset(run["dataset_id"])
         normalized_path = Path(dataset["paths"]["normalized"]) / "normalized.jsonl"
         records: List[Dict[str, Any]] = []
+        eval_samples: List[Dict[str, Any]] = []
+        schema_counts: Dict[str, int] = {}
 
         for index, file_info in enumerate(dataset.get("files", [])):
             file_path = Path(file_info["path"])
@@ -1499,19 +1546,19 @@ class ExperimentRunner:
                         if not line:
                             continue
                         item = json.loads(line)
-                        context = item.get("context")
-                        if not context:
-                            continue
-                        records.append(
-                            {
-                                "source_id": item.get("source_id", f"{file_info['file_id']}_{line_number}"),
-                                "context": context,
-                                "meta": {
-                                    "filename": file_info["filename"],
-                                    "dataset_id": dataset["dataset_id"],
-                                },
-                            }
+                        normalized = normalize_jsonl_item(
+                            item,
+                            dataset_id=dataset["dataset_id"],
+                            filename=file_info["filename"],
+                            line_number=line_number,
+                            file_id=file_info["file_id"],
                         )
+                        schema = str(normalized.get("schema") or "unknown")
+                        schema_counts[schema] = schema_counts.get(schema, 0) + 1
+                        records.extend(normalized.get("records") or [])
+                        eval_sample = normalized.get("eval_sample")
+                        if isinstance(eval_sample, dict) and eval_sample.get("question"):
+                            eval_samples.append(eval_sample)
             elif suffix in {".txt", ".md"}:
                 content = file_path.read_text(encoding="utf-8")
                 if content.strip():
@@ -1539,6 +1586,17 @@ class ExperimentRunner:
             for record in records:
                 f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
+        if eval_samples:
+            eval_samples_path = self._eval_samples_path(run)
+            _write_json(eval_samples_path, eval_samples)
+            self.store.register_artifact(
+                run["run_id"],
+                stage_id=stage["stage_id"],
+                artifact_name=eval_samples_path.name,
+                source_path=eval_samples_path,
+                artifact_type="json",
+            )
+
         self.store.update_dataset(
             dataset["dataset_id"],
             {
@@ -1546,7 +1604,9 @@ class ExperimentRunner:
                 "normalized_summary": {
                     "record_count": len(records),
                     "context_count": len(records),
+                    "eval_sample_count": len(eval_samples),
                     "normalized_path": str(normalized_path),
+                    "schema_counts": schema_counts,
                 },
             },
         )
@@ -1565,13 +1625,25 @@ class ExperimentRunner:
                 "ended_at": _now_iso(),
                 "duration_ms": _elapsed_ms(stage.get("started_at")),
                 "progress": 100,
-                "metrics": {"record_count": len(records)},
+                "metrics": {
+                    "record_count": len(records),
+                    "eval_sample_count": len(eval_samples),
+                    "schema_count": len(schema_counts),
+                },
             },
         )
-        self.store.append_run_log(run["run_id"], f"Normalized {len(records)} records", stage_id=stage["stage_id"])
+        self.store.append_run_log(
+            run["run_id"],
+            f"Normalized {len(records)} records and {len(eval_samples)} eval samples",
+            stage_id=stage["stage_id"],
+            extra={"schema_counts": schema_counts},
+        )
         self._backend_log(
             logging.INFO,
-            f"Normalization finished with record_count={len(records)}",
+            (
+                f"Normalization finished with record_count={len(records)} "
+                f"eval_sample_count={len(eval_samples)} schema_counts={schema_counts}"
+            ),
             run_id=run["run_id"],
             stage_id=stage["stage_id"],
         )
@@ -2053,6 +2125,60 @@ class ExperimentRunner:
             )
 
     async def _prepare_step2_batches(self, run: Dict[str, Any], stage: Dict[str, Any]) -> Dict[str, Any]:
+        eval_samples = _read_json(self._eval_samples_path(run), default=[])
+        questions_path = self._stage_artifact_path(run, "05_questions.json")
+        refs_path = self._stage_artifact_path(run, "05_questions_ref.json")
+        gold_answers_path = self._gold_answers_path(run)
+        eval_snapshot_path = self._stage_artifact_path(run, "05_eval_samples.json")
+
+        if eval_samples:
+            questions = [str(item.get("question") or "") for item in eval_samples if str(item.get("question") or "").strip()]
+            refs = [str(item.get("reference_context") or item.get("full_context") or "") for item in eval_samples if str(item.get("question") or "").strip()]
+            gold_answers = [item.get("answers") or [] for item in eval_samples if str(item.get("question") or "").strip()]
+            filtered_samples = [item for item in eval_samples if str(item.get("question") or "").strip()]
+
+            _write_json(questions_path, questions)
+            _write_json(refs_path, refs)
+            _write_json(gold_answers_path, gold_answers)
+            _write_json(eval_snapshot_path, filtered_samples)
+
+            for artifact_name, artifact_path in (
+                (questions_path.name, questions_path),
+                (refs_path.name, refs_path),
+                (gold_answers_path.name, gold_answers_path),
+                (eval_snapshot_path.name, eval_snapshot_path),
+            ):
+                self.store.register_artifact(
+                    run["run_id"],
+                    stage_id=stage["stage_id"],
+                    artifact_name=artifact_name,
+                    source_path=artifact_path,
+                    artifact_type="json",
+                )
+
+            self.store.update_stage(
+                run["run_id"],
+                stage["stage_id"],
+                {
+                    "batch_total": 0,
+                    "batch_done": 0,
+                    "checkpoint_path": None,
+                    "metrics": {
+                        **stage.get("metrics", {}),
+                        "question_count": len(questions),
+                        "question_source": "dataset_gold",
+                        "gold_answer_count": len(gold_answers),
+                    },
+                },
+            )
+            self._backend_log(
+                logging.INFO,
+                f"Using benchmark dataset questions directly: question_count={len(questions)}",
+                run_id=run["run_id"],
+                stage_id=stage["stage_id"],
+            )
+            return self.store.get_stage(run["run_id"], stage["stage_id"])
+
         unique_contexts = _read_json(self._stage_artifact_path(run, "03_unique_contexts.json"), default=[])
         stage_config = self._stage_config(run, stage["stage_id"])
         params = stage_config.get("params") or {}
@@ -2069,8 +2195,6 @@ class ExperimentRunner:
 
         manifest_path = self._stage_artifact_path(run, "05_question_batches.json")
         _write_json(manifest_path, references)
-        questions_path = self._stage_artifact_path(run, "05_questions.json")
-        refs_path = self._stage_artifact_path(run, "05_questions_ref.json")
         if not questions_path.exists():
             _write_json(questions_path, [])
         if not refs_path.exists():
@@ -2473,8 +2597,38 @@ class ExperimentRunner:
         modes = self._answer_modes(run)
         summary_by_mode: Dict[str, Any] = {}
         overall_scores = []
+        response_stats_by_mode: Dict[str, Any] = {}
+        gold_answers = _read_json(self._gold_answers_path(run), default=[])
+        automatic_metrics_by_mode: Dict[str, Any] = {}
 
         for mode in modes:
+            response_entries = _read_json(self._response_artifact_path(run, mode), default=[])
+            response_lookup = self._build_response_lookup(response_entries)
+            response_stats_by_mode[mode] = _result_collection_stats(response_entries)
+
+            if gold_answers:
+                exact_match_sum = 0.0
+                token_f1_sum = 0.0
+                evaluated_count = 0
+                for question_index, answers in enumerate(gold_answers):
+                    response_entry = response_lookup.get(question_index)
+                    if response_entry is None:
+                        continue
+                    if not isinstance(answers, list) or not answers:
+                        continue
+                    match_metrics = compute_answer_match_metrics(
+                        _answer_to_text(response_entry.get("result")),
+                        answers,
+                    )
+                    exact_match_sum += match_metrics["exact_match"]
+                    token_f1_sum += match_metrics["token_f1"]
+                    evaluated_count += 1
+                automatic_metrics_by_mode[mode] = {
+                    "evaluated_count": evaluated_count,
+                    "exact_match": round(100 * exact_match_sum / max(evaluated_count, 1), 2) if evaluated_count else 0.0,
+                    "token_f1": round(100 * token_f1_sum / max(evaluated_count, 1), 2) if evaluated_count else 0.0,
+                }
+
             records = _read_json(self._scoring_artifact_path(run, mode), default=[])
             if not records:
                 continue
@@ -2502,12 +2656,28 @@ class ExperimentRunner:
             raise ValueError("Scoring evaluation produced no successful results")
 
         ranked_modes = sorted(overall_scores, key=lambda item: item["average_score"], reverse=True)
+        auto_ranked_modes = sorted(
+            (
+                {"mode": mode, "exact_match": metrics["exact_match"], "token_f1": metrics["token_f1"]}
+                for mode, metrics in automatic_metrics_by_mode.items()
+                if metrics.get("evaluated_count", 0) > 0
+            ),
+            key=lambda item: (item["token_f1"], item["exact_match"]),
+            reverse=True,
+        )
         scoring_summary = {
             "generated_at": _now_iso(),
             "mode_count": len(summary_by_mode),
             "ranked_modes": ranked_modes,
             "best_mode": ranked_modes[0]["mode"] if ranked_modes else None,
             "by_mode": summary_by_mode,
+            "automatic_metrics": {
+                "available": bool(auto_ranked_modes),
+                "ranked_modes": auto_ranked_modes,
+                "best_mode": auto_ranked_modes[0]["mode"] if auto_ranked_modes else None,
+                "by_mode": automatic_metrics_by_mode,
+            },
+            "response_stats": response_stats_by_mode,
         }
         summary_path = self._stage_artifact_path(run, "07_scoring_summary.json")
         _write_json(summary_path, scoring_summary)
@@ -2522,10 +2692,14 @@ class ExperimentRunner:
         metrics = dict(stage.get("metrics", {}))
         metrics["best_mode"] = scoring_summary["best_mode"]
         metrics["ranked_mode_count"] = len(ranked_modes)
+        metrics["best_mode_by_auto_metric"] = scoring_summary["automatic_metrics"]["best_mode"]
         self.store.update_stage(run["run_id"], stage["stage_id"], {"metrics": metrics})
         self._backend_log(
             logging.INFO,
-            f"Scoring evaluation finalized: best_mode={scoring_summary['best_mode']}",
+            (
+                f"Scoring evaluation finalized: best_mode={scoring_summary['best_mode']} "
+                f"best_mode_by_auto_metric={scoring_summary['automatic_metrics']['best_mode']}"
+            ),
             run_id=run["run_id"],
             stage_id=stage["stage_id"],
         )
