@@ -572,6 +572,22 @@ class ExperimentRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("08_selection_summary.json", artifact_names)
         self.assertIn("09_run_summary.json", artifact_names)
 
+        scoring_summary = json.loads(
+            (Path(run["paths"]["artifacts"]) / "07_scoring_summary.json").read_text(encoding="utf-8")
+        )
+        selection_summary = json.loads(
+            (Path(run["paths"]["artifacts"]) / "08_selection_summary.json").read_text(encoding="utf-8")
+        )
+        self.assertIn("response_stats", scoring_summary)
+        self.assertIn("automatic_metrics", scoring_summary)
+        self.assertIn("response_stats", scoring_summary["by_mode"]["hyper"])
+        self.assertIn("automatic_metrics", scoring_summary["by_mode"]["hyper"])
+        self.assertIn("mode_stats", selection_summary)
+        self.assertIn("ranked_modes", selection_summary)
+        self.assertIn("criterion_summary", selection_summary)
+        self.assertIn("best_mode", selection_summary)
+        self.assertTrue(selection_summary["ranked_modes"])
+
     async def test_normalization_extracts_benchmark_eval_samples(self):
         dataset = self.create_dataset_with_items(
             "hotpot-benchmark",
@@ -665,8 +681,89 @@ class ExperimentRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(scoring_summary["automatic_metrics"]["available"])
         self.assertIn("hyper", scoring_summary["automatic_metrics"]["by_mode"])
         self.assertIn("naive", scoring_summary["response_stats"])
+        self.assertIn("combined_answer_hit_rate", scoring_summary["automatic_metrics"]["by_mode"]["hyper"])
+        self.assertIn("avg_context_redundancy_ratio", scoring_summary["response_stats"]["naive"])
         self.assertEqual(run_state["status"], "SUCCESS")
         self.assertIsNone(run_state["current_stage"])
+
+    async def test_rerun_from_stage_keeps_working_dir_for_late_stages(self):
+        dataset = self.create_dataset_with_items(
+            "rerun-late-stage",
+            [
+                {
+                    "_id": "sample-1",
+                    "input": "What law governs the agreement?",
+                    "context": "This agreement is governed by California law.",
+                    "answers": ["California law"],
+                    "label": "legal",
+                },
+                {
+                    "_id": "sample-2",
+                    "input": "Who approves the merger?",
+                    "context": "The board of directors approves the merger.",
+                    "answers": ["The board of directors"],
+                    "label": "legal",
+                },
+            ],
+        )
+        run = self.store.create_run(
+            dataset["dataset_id"],
+            "paper_reproduce",
+            "rerun-late-stage-run",
+            {
+                "build_batch_size": 1,
+                "response_batch_size": 1,
+                "eval_batch_size": 1,
+                "answer_modes": ["hyper", "naive"],
+                "auto_continue": True,
+            },
+        )
+
+        await self.runner.start_run(run["run_id"], mode="auto")
+        await self.wait_for_run(run["run_id"])
+
+        run_state = self.store.get_run(run["run_id"])
+        working_dir = Path(run["paths"]["root"]) / "hyperrag_workdir"
+        insert_log_path = working_dir / "insert_log.txt"
+        scoring_summary_path = Path(run["paths"]["artifacts"]) / "07_scoring_summary.json"
+        selection_summary_path = Path(run["paths"]["artifacts"]) / "08_selection_summary.json"
+        result_summary_path = Path(run["paths"]["artifacts"]) / "09_run_summary.json"
+
+        self.assertEqual(run_state["status"], "SUCCESS")
+        self.assertTrue(working_dir.exists())
+        self.assertTrue(insert_log_path.exists())
+        self.assertTrue(scoring_summary_path.exists())
+        self.assertTrue(selection_summary_path.exists())
+        self.assertTrue(result_summary_path.exists())
+
+        previous_insert_log = insert_log_path.read_text(encoding="utf-8")
+
+        await self.runner.rerun_from_stage(run["run_id"], "07_scoring_evaluation", mode="continue_all")
+        await self.wait_for_run(run["run_id"])
+
+        rerun_state = self.store.get_run(run["run_id"])
+        scoring_stage = self.store.get_stage(run["run_id"], "07_scoring_evaluation")
+        selection_stage = self.store.get_stage(run["run_id"], "08_selection_evaluation")
+        result_stage = self.store.get_stage(run["run_id"], "09_result_summary")
+
+        self.assertEqual(rerun_state["status"], "WAITING_APPROVAL")
+        self.assertEqual(rerun_state["current_stage"], "08_selection_evaluation")
+        self.assertEqual(scoring_stage["status"], "SUCCESS")
+        self.assertEqual(selection_stage["status"], "WAITING_APPROVAL")
+        self.assertEqual(result_stage["status"], "PENDING")
+        self.assertTrue(working_dir.exists())
+        self.assertTrue(insert_log_path.exists())
+        self.assertEqual(insert_log_path.read_text(encoding="utf-8"), previous_insert_log)
+        self.assertTrue(scoring_summary_path.exists())
+        self.assertFalse(selection_summary_path.exists())
+        self.assertFalse(result_summary_path.exists())
+        self.assertTrue(
+            any(
+                log.get("extra", {}).get("clear_working_dir") is False
+                for log in rerun_state["logs"]
+                if log.get("stage_id") == "07_scoring_evaluation"
+            )
+        )
 
 
 if __name__ == "__main__":

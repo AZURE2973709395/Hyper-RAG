@@ -311,6 +311,11 @@ class ExperimentRunCreateModel(BaseModel):
 class ExperimentStageConfigUpdateModel(BaseModel):
     config: Dict[str, Any] = Field(default_factory=dict)
 
+
+class ExperimentStageRerunModel(BaseModel):
+    stage_id: str
+    mode: str = "continue_all"
+
 @app.get("/settings")
 async def get_settings():
     """
@@ -968,6 +973,26 @@ async def continue_experiment_run_all(run_id: str):
         return {"success": True, "data": run}
     except Exception as e:
         return {"success": False, "message": f"Failed to continue run: {str(e)}"}
+
+
+@app.post("/experiments/runs/{run_id}/rerun-from-stage")
+async def rerun_experiment_run_from_stage(run_id: str, payload: ExperimentStageRerunModel):
+    """
+    从指定阶段重跑
+    """
+    try:
+        if experiment_runner is None:
+            raise RuntimeError("Experiment runner is not initialized")
+        main_logger.info(
+            "Rerun from stage requested: run_id=%s stage_id=%s mode=%s",
+            run_id,
+            payload.stage_id,
+            payload.mode,
+        )
+        run = await experiment_runner.rerun_from_stage(run_id, payload.stage_id, mode=payload.mode)
+        return {"success": True, "data": run}
+    except Exception as e:
+        return {"success": False, "message": f"Failed to rerun from stage: {str(e)}"}
 
 
 # 全局 HyperRAG 实例 - 改为字典来支持多数据库

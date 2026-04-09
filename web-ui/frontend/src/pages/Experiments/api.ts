@@ -271,8 +271,17 @@ export type ExperimentScoringSummary = {
       scored_item_count?: number
       criterion_averages?: Record<string, number>
       average_score?: number
+      automatic_metrics?: Record<string, number>
+      response_stats?: Record<string, number>
     }
   >
+  automatic_metrics?: {
+    available?: boolean
+    best_mode?: string | null
+    ranked_modes?: Array<Record<string, number | string>>
+    by_mode?: Record<string, Record<string, number>>
+  }
+  response_stats?: Record<string, Record<string, number>>
 }
 
 export type ExperimentSelectionWinnerCell = {
@@ -280,12 +289,15 @@ export type ExperimentSelectionWinnerCell = {
   losses?: number
   ties?: number
   comparison_count?: number
+  win_rate?: number
+  dominance?: number
 }
 
 export type ExperimentSelectionSummary = {
   generated_at?: string
   mode_count?: number
   comparison_pair_count?: number
+  best_mode?: string | null
   note?: string
   winner_matrix?: Record<string, Record<string, ExperimentSelectionWinnerCell>>
   pairs?: Array<{
@@ -293,7 +305,45 @@ export type ExperimentSelectionSummary = {
     mode_b: string
     comparison_count?: number
     winner_counts?: Record<string, number>
+    mode_a_win_rate?: number
+    mode_b_win_rate?: number
+    tie_rate?: number
+    dominance?: number
   }>
+  mode_stats?: Record<
+    string,
+    {
+      mode?: string
+      wins?: number
+      losses?: number
+      ties?: number
+      comparison_count?: number
+      win_rate?: number
+      non_tie_win_rate?: number
+      tie_rate?: number
+      net_win_rate?: number
+      elo_score?: number
+    }
+  >
+  ranked_modes?: Array<{
+    mode: string
+    wins?: number
+    losses?: number
+    ties?: number
+    comparison_count?: number
+    win_rate?: number
+    non_tie_win_rate?: number
+    tie_rate?: number
+    net_win_rate?: number
+    elo_score?: number
+  }>
+  criterion_summary?: Record<
+    string,
+    {
+      criterion?: string
+      winner_counts?: Record<string, number>
+    }
+  >
 }
 
 export type ExperimentRunSummary = {
@@ -456,6 +506,14 @@ export const experimentApi = {
   continueRunAll: (runId: string) =>
     fetchJson<{ success: boolean; data: ExperimentRun }>(`/experiments/runs/${runId}/continue-all`, {
       method: 'POST'
+    }),
+  rerunFromStage: (runId: string, stageId: string, mode: 'auto' | 'single_batch' | 'continue_all' = 'continue_all') =>
+    fetchJson<{ success: boolean; data: ExperimentRun }>(`/experiments/runs/${runId}/rerun-from-stage`, {
+      method: 'POST',
+      body: JSON.stringify({
+        stage_id: stageId,
+        mode
+      })
     }),
   updateRunStageConfig: (
     runId: string,

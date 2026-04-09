@@ -865,6 +865,62 @@ class ExperimentApiTest(unittest.TestCase):
         self.assertEqual(overview["recent_results"][0]["run_id"], run_id)
         self.assertEqual(overview["recent_results"][0]["best_mode_by_scoring"], "hyper")
 
+    def test_rerun_from_stage_endpoint_resets_late_stages_only(self):
+        dataset_id, _ = self.create_dataset_with_upload(
+            content=(
+                b'{"input":"What law governs the agreement?","context":"This agreement is governed by California law.","answers":["California law"]}\n'
+                b'{"input":"Who approves the merger?","context":"The board of directors approves the merger.","answers":["The board of directors"]}\n'
+            )
+        )
+        run_response = self.client.post(
+            "/experiments/runs",
+            json={
+                "dataset_id": dataset_id,
+                "template_id": "paper_reproduce",
+                "name": "Rerun From Stage Run",
+                "config_snapshot": {
+                    "build_batch_size": 1,
+                    "response_batch_size": 1,
+                    "answer_modes": ["hyper", "naive"],
+                    "eval_batch_size": 1,
+                    "auto_continue": True,
+                },
+            },
+        )
+        self.assertEqual(run_response.status_code, 200)
+        run_id = run_response.json()["data"]["run_id"]
+
+        self.assertEqual(self.client.post(f"/experiments/runs/{run_id}/start").status_code, 200)
+        run_state = self.wait_for_run(run_id, status="SUCCESS", current_stage=None)
+        artifact_names = {artifact["name"] for artifact in run_state["artifacts"]}
+        self.assertIn("07_scoring_summary.json", artifact_names)
+        self.assertIn("08_selection_summary.json", artifact_names)
+        self.assertIn("09_run_summary.json", artifact_names)
+
+        rerun_response = self.client.post(
+            f"/experiments/runs/{run_id}/rerun-from-stage",
+            json={"stage_id": "07_scoring_evaluation", "mode": "continue_all"},
+        )
+        self.assertEqual(rerun_response.status_code, 200)
+        self.assertTrue(rerun_response.json()["success"])
+
+        rerun_state = self.wait_for_run(
+            run_id,
+            status="WAITING_APPROVAL",
+            current_stage="08_selection_evaluation",
+        )
+        stage_map = {stage["stage_id"]: stage for stage in rerun_state["stages"]}
+        artifact_names = {artifact["name"] for artifact in rerun_state["artifacts"]}
+        working_dir = Path(rerun_state["paths"]["root"]) / "hyperrag_workdir"
+
+        self.assertEqual(stage_map["07_scoring_evaluation"]["status"], "SUCCESS")
+        self.assertEqual(stage_map["08_selection_evaluation"]["status"], "WAITING_APPROVAL")
+        self.assertEqual(stage_map["09_result_summary"]["status"], "PENDING")
+        self.assertIn("07_scoring_summary.json", artifact_names)
+        self.assertNotIn("08_selection_summary.json", artifact_names)
+        self.assertNotIn("09_run_summary.json", artifact_names)
+        self.assertTrue(working_dir.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

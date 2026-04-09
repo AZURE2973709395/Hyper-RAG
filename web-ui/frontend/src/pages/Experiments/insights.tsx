@@ -29,6 +29,11 @@ const CRITERIA_LABEL_MAP: Record<string, string> = {
   Empowerment: '启发性',
   Logical: '逻辑性',
   Readability: '可读性',
+  Accuracy: '准确性',
+  Relevance: '相关性',
+  Coherence: '连贯性',
+  Clarity: '清晰度',
+  Flexibility: '灵活性',
 }
 
 const MODE_COLOR_PALETTE = ['#1677ff', '#13c2c2', '#722ed1', '#fa8c16', '#52c41a', '#eb2f96']
@@ -97,6 +102,22 @@ type ExperimentScoringRow = {
   average_score: number
   scored_item_count: number
   criterion_averages: Record<string, number>
+  automatic_metrics: Record<string, number>
+  response_stats: Record<string, number>
+}
+
+type SelectionRankedRow = {
+  key: string
+  mode: string
+  wins: number
+  losses: number
+  ties: number
+  comparison_count: number
+  win_rate: number
+  non_tie_win_rate: number
+  tie_rate: number
+  net_win_rate: number
+  elo_score: number
 }
 
 type ScoringBarChartProps = {
@@ -396,6 +417,352 @@ const ScoringRadarChart: React.FC<ScoringRadarChartProps> = ({ criteria, rows })
   )
 }
 
+type ScoringDiagnosticsTableProps = {
+  rows: ExperimentScoringRow[]
+}
+
+const ScoringDiagnosticsTable: React.FC<ScoringDiagnosticsTableProps> = ({ rows }) => {
+  if (!rows.length) {
+    return <Empty description="暂无检索诊断结果" />
+  }
+
+  return (
+    <Table
+      size="small"
+      pagination={false}
+      rowKey="mode"
+      dataSource={rows}
+      scroll={{ x: 'max-content' }}
+      columns={[
+        {
+          title: '模式',
+          dataIndex: 'mode',
+          fixed: 'left',
+          width: 120,
+          render: value => <Text strong>{value}</Text>,
+        },
+        {
+          title: 'EM',
+          width: 96,
+          render: (_, record) => formatNumber(record.automatic_metrics?.exact_match),
+        },
+        {
+          title: 'F1',
+          width: 96,
+          render: (_, record) => formatNumber(record.automatic_metrics?.token_f1),
+        },
+        {
+          title: '综合证据命中',
+          width: 120,
+          render: (_, record) => formatNumber(record.automatic_metrics?.combined_answer_hit_rate),
+        },
+        {
+          title: '实体命中',
+          width: 110,
+          render: (_, record) => formatNumber(record.automatic_metrics?.entity_answer_hit_rate),
+        },
+        {
+          title: '关系命中',
+          width: 110,
+          render: (_, record) => formatNumber(record.automatic_metrics?.relation_answer_hit_rate),
+        },
+        {
+          title: '文本命中',
+          width: 110,
+          render: (_, record) => formatNumber(record.automatic_metrics?.text_answer_hit_rate),
+        },
+        {
+          title: '证据密度',
+          width: 110,
+          render: (_, record) => formatNumber(record.response_stats?.avg_evidence_density),
+        },
+        {
+          title: '上下文冗余',
+          width: 120,
+          render: (_, record) => formatNumber(Number(record.response_stats?.avg_context_redundancy_ratio || 0) * 100),
+        },
+        {
+          title: '答案/上下文比',
+          width: 130,
+          render: (_, record) => formatNumber(Number(record.response_stats?.avg_answer_context_ratio || 0) * 100),
+        },
+        {
+          title: '平均上下文长度',
+          width: 130,
+          render: (_, record) => formatNumber(record.response_stats?.avg_context_char_count),
+        },
+      ]}
+    />
+  )
+}
+
+type SelectionLeaderboardProps = {
+  rows: SelectionRankedRow[]
+  bestMode?: string | null
+}
+
+const SelectionLeaderboard: React.FC<SelectionLeaderboardProps> = ({ rows, bestMode }) => {
+  if (!rows.length) {
+    return <Empty description="暂无选择评估结果" />
+  }
+
+  return (
+    <Row gutter={[16, 16]}>
+      {rows.map((row, index) => {
+        const color = getModeColor(index)
+        return (
+          <Col key={row.mode} xs={24} md={12} xl={8}>
+            <div
+              style={{
+                height: '100%',
+                borderRadius: 18,
+                padding: 16,
+                background: `linear-gradient(180deg, ${color}14 0%, rgba(255,255,255,0.95) 100%)`,
+                border: `1px solid ${color}44`,
+                boxShadow: `0 8px 24px ${color}18`,
+              }}
+            >
+              <Space align="start" style={{ width: '100%', justifyContent: 'space-between' }}>
+                <div>
+                  <Space>
+                    <Tag color={bestMode === row.mode ? 'gold' : 'blue'}>{`#${index + 1}`}</Tag>
+                    <Text strong style={{ fontSize: 16 }}>
+                      {row.mode}
+                    </Text>
+                    {bestMode === row.mode ? <Tag color="gold">Best</Tag> : null}
+                  </Space>
+                  <div style={{ marginTop: 10 }}>
+                    <Text type="secondary">Elo</Text>
+                    <div style={{ fontSize: 28, fontWeight: 700, color }}>{formatNumber(row.elo_score)}</div>
+                  </div>
+                </div>
+                <div style={{ textAlign: 'right' }}>
+                  <div>
+                    <Text type="secondary">胜率</Text>
+                    <div style={{ fontWeight: 700 }}>{`${formatNumber(row.win_rate)}%`}</div>
+                  </div>
+                  <div style={{ marginTop: 12 }}>
+                    <Text type="secondary">净胜率</Text>
+                    <div style={{ fontWeight: 700 }}>{`${formatNumber(row.net_win_rate)}%`}</div>
+                  </div>
+                </div>
+              </Space>
+              <div style={{ marginTop: 14 }}>
+                <Progress percent={toScorePercent(row.win_rate)} showInfo={false} strokeColor={color} />
+              </div>
+              <Space wrap size={[8, 8]} style={{ marginTop: 12 }}>
+                <Tag>{`${row.wins} 胜`}</Tag>
+                <Tag>{`${row.losses} 负`}</Tag>
+                <Tag>{`${row.ties} 平`}</Tag>
+                <Tag>{`${row.comparison_count} 场`}</Tag>
+              </Space>
+            </div>
+          </Col>
+        )
+      })}
+    </Row>
+  )
+}
+
+type SelectionHeatmapProps = {
+  modes: string[]
+  matrix: Record<string, Record<string, any>>
+}
+
+const SelectionHeatmap: React.FC<SelectionHeatmapProps> = ({ modes, matrix }) => {
+  if (modes.length < 2) {
+    return <Empty description="模式数量不足，暂时无法生成热力图" />
+  }
+
+  const gridTemplateColumns = `120px repeat(${modes.length}, minmax(96px, 1fr))`
+
+  return (
+    <div>
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns,
+          border: '1px solid #e5eef9',
+          borderRadius: 16,
+          overflow: 'hidden',
+        }}
+      >
+        <div style={{ padding: 12, background: '#f8fbff', borderRight: '1px solid #e5eef9' }} />
+        {modes.map(mode => (
+          <div
+            key={`head-${mode}`}
+            style={{
+              padding: 12,
+              background: '#f8fbff',
+              borderLeft: '1px solid #e5eef9',
+              fontWeight: 600,
+              textAlign: 'center',
+            }}
+          >
+            {mode}
+          </div>
+        ))}
+
+        {modes.map(rowMode => (
+          <React.Fragment key={rowMode}>
+            <div
+              style={{
+                padding: 12,
+                background: '#f8fbff',
+                borderTop: '1px solid #e5eef9',
+                borderRight: '1px solid #e5eef9',
+                fontWeight: 600,
+              }}
+            >
+              {rowMode}
+            </div>
+            {modes.map(colMode => {
+              if (rowMode === colMode) {
+                return (
+                  <div
+                    key={`${rowMode}-${colMode}`}
+                    style={{
+                      padding: 12,
+                      borderTop: '1px solid #e5eef9',
+                      borderLeft: '1px solid #e5eef9',
+                      background: '#fafafa',
+                      textAlign: 'center',
+                      color: '#94a3b8',
+                    }}
+                  >
+                    -
+                  </div>
+                )
+              }
+              const cell = matrix?.[rowMode]?.[colMode]
+              const winRate = Number(cell?.win_rate || 0)
+              const opacity = Math.max(0.12, winRate / 100)
+              return (
+                <div
+                  key={`${rowMode}-${colMode}`}
+                  style={{
+                    padding: 12,
+                    borderTop: '1px solid #e5eef9',
+                    borderLeft: '1px solid #e5eef9',
+                    background: `rgba(22, 119, 255, ${opacity})`,
+                    color: winRate >= 65 ? '#ffffff' : '#0f172a',
+                    textAlign: 'center',
+                  }}
+                >
+                  <div style={{ fontWeight: 700 }}>{`${formatNumber(winRate)}%`}</div>
+                  <div style={{ fontSize: 12 }}>{`${cell?.wins || 0} / ${cell?.comparison_count || 0}`}</div>
+                </div>
+              )
+            })}
+          </React.Fragment>
+        ))}
+      </div>
+      <Text type="secondary" style={{ display: 'block', marginTop: 10 }}>
+        单元格表示行模式对列模式的胜率，颜色越深代表优势越明显。
+      </Text>
+    </div>
+  )
+}
+
+type SelectionPairStackedChartProps = {
+  rows: Array<Record<string, any>>
+}
+
+const SelectionPairStackedChart: React.FC<SelectionPairStackedChartProps> = ({ rows }) => {
+  if (!rows.length) {
+    return <Empty description="暂无可比较的模式对" />
+  }
+
+  return (
+    <Space direction="vertical" size={12} style={{ width: '100%' }}>
+      {rows.map((row, index) => {
+        const total = Math.max(Number(row.comparison_count || 0), 1)
+        const aWins = Number(row.winner_counts?.[row.mode_a] || 0)
+        const bWins = Number(row.winner_counts?.[row.mode_b] || 0)
+        const ties = Number(row.winner_counts?.tie || 0)
+        return (
+          <div key={row.key}>
+            <Space style={{ width: '100%', justifyContent: 'space-between' }}>
+              <Text strong>{`${row.mode_a} vs ${row.mode_b}`}</Text>
+              <Text type="secondary">{`${row.comparison_count || 0} 次`}</Text>
+            </Space>
+            <div
+              style={{
+                display: 'flex',
+                width: '100%',
+                height: 18,
+                marginTop: 8,
+                overflow: 'hidden',
+                borderRadius: 999,
+                background: '#eef2ff',
+              }}
+            >
+              <div style={{ width: `${(aWins / total) * 100}%`, background: getModeColor(index) }} />
+              <div style={{ width: `${(ties / total) * 100}%`, background: '#cbd5e1' }} />
+              <div style={{ width: `${(bWins / total) * 100}%`, background: getModeColor(index + 1) }} />
+            </div>
+            <Space wrap size={[8, 8]} style={{ marginTop: 8 }}>
+              <Tag color="blue">{`${row.mode_a} ${aWins}`}</Tag>
+              <Tag>{`平局 ${ties}`}</Tag>
+              <Tag color="purple">{`${row.mode_b} ${bWins}`}</Tag>
+            </Space>
+          </div>
+        )
+      })}
+    </Space>
+  )
+}
+
+type SelectionCriterionBreakdownProps = {
+  rows: Array<{
+    criterion: string
+    counts: Record<string, number>
+  }>
+  modes: string[]
+}
+
+const SelectionCriterionBreakdown: React.FC<SelectionCriterionBreakdownProps> = ({ rows, modes }) => {
+  if (!rows.length) {
+    return <Empty description="暂无维度级胜负数据" />
+  }
+
+  const maxCount = Math.max(
+    ...rows.flatMap(row => modes.map(mode => Number(row.counts?.[mode] || 0))),
+    1
+  )
+
+  return (
+    <Space direction="vertical" size={14} style={{ width: '100%' }}>
+      {rows.map(row => (
+        <div key={row.criterion}>
+          <Text strong>{getCriterionLabel(row.criterion)}</Text>
+          <div style={{ marginTop: 8, display: 'grid', gap: 8 }}>
+            {modes.map((mode, index) => {
+              const value = Number(row.counts?.[mode] || 0)
+              return (
+                <div key={`${row.criterion}-${mode}`} style={{ display: 'grid', gridTemplateColumns: '88px 1fr 48px', gap: 10, alignItems: 'center' }}>
+                  <Text type="secondary">{mode}</Text>
+                  <div style={{ height: 10, borderRadius: 999, background: '#eef2ff', overflow: 'hidden' }}>
+                    <div
+                      style={{
+                        width: `${(value / maxCount) * 100}%`,
+                        height: '100%',
+                        borderRadius: 999,
+                        background: getModeColor(index),
+                      }}
+                    />
+                  </div>
+                  <Text>{value}</Text>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      ))}
+    </Space>
+  )
+}
+
 type ExperimentInsightsPanelsProps = {
   loading?: boolean
   scoringSummary?: ExperimentScoringSummary | null
@@ -431,6 +798,14 @@ export const ExperimentInsightsPanels: React.FC<ExperimentInsightsPanelsProps> =
         average_score: summary.average_score || 0,
         scored_item_count: summary.scored_item_count || 0,
         criterion_averages: summary.criterion_averages || {},
+        automatic_metrics:
+          summary.automatic_metrics ||
+          mergedScoringSummary?.automatic_metrics?.by_mode?.[mode] ||
+          {},
+        response_stats:
+          summary.response_stats ||
+          mergedScoringSummary?.response_stats?.[mode] ||
+          {},
       }))
       .sort((left, right) => Number(right.average_score || 0) - Number(left.average_score || 0))
   }, [mergedScoringSummary]) as ExperimentScoringRow[]
@@ -463,6 +838,19 @@ export const ExperimentInsightsPanels: React.FC<ExperimentInsightsPanelsProps> =
     [mergedSelectionSummary]
   )
 
+  const selectionRankedRows = useMemo(
+    () =>
+      (
+        ((mergedSelectionSummary?.ranked_modes as SelectionRankedRow[] | undefined) ||
+          Object.values(mergedSelectionSummary?.mode_stats || {})) as SelectionRankedRow[]
+      ).sort(
+        (left, right) =>
+          Number(right.elo_score || 0) - Number(left.elo_score || 0) ||
+          Number(right.win_rate || 0) - Number(left.win_rate || 0)
+      ),
+    [mergedSelectionSummary]
+  )
+
   const selectionTotalComparisons = useMemo(
     () =>
       selectionPairRows.reduce(
@@ -485,6 +873,15 @@ export const ExperimentInsightsPanels: React.FC<ExperimentInsightsPanelsProps> =
         return row
       }),
     [mergedSelectionSummary, selectionModes]
+  )
+
+  const selectionCriterionRows = useMemo(
+    () =>
+      Object.values(mergedSelectionSummary?.criterion_summary || {}).map(item => ({
+        criterion: item?.criterion || '',
+        counts: item?.winner_counts || {},
+      })),
+    [mergedSelectionSummary]
   )
 
   const hasAnyInsight = Boolean(runSummary || mergedScoringSummary || mergedSelectionSummary)
@@ -653,6 +1050,11 @@ export const ExperimentInsightsPanels: React.FC<ExperimentInsightsPanelsProps> =
           ) : (
             <Empty description="暂无评分结果" />
           )}
+          {scoringRows.length ? (
+            <Card size="small" title="检索诊断" style={{ marginTop: 16 }}>
+              <ScoringDiagnosticsTable rows={scoringRows} />
+            </Card>
+          ) : null}
         </Card>
       ) : null}
 
@@ -691,6 +1093,43 @@ export const ExperimentInsightsPanels: React.FC<ExperimentInsightsPanelsProps> =
             </Col>
           </Row>
 
+          {selectionRankedRows.length ? (
+            <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
+              <Col xs={24}>
+                <Card size="small" title="模式排行榜">
+                  <SelectionLeaderboard
+                    rows={selectionRankedRows}
+                    bestMode={mergedSelectionSummary.best_mode}
+                  />
+                </Card>
+              </Col>
+            </Row>
+          ) : null}
+
+          {selectionModes.length > 1 ? (
+            <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
+              <Col xs={24} xl={12}>
+                <Card size="small" title="胜率热力图">
+                  <SelectionHeatmap
+                    modes={selectionModes}
+                    matrix={mergedSelectionSummary.winner_matrix || {}}
+                  />
+                </Card>
+              </Col>
+              <Col xs={24} xl={12}>
+                <Card size="small" title="模式对胜负分布">
+                  <SelectionPairStackedChart rows={selectionPairRows} />
+                </Card>
+              </Col>
+            </Row>
+          ) : null}
+
+          {selectionCriterionRows.length ? (
+            <Card size="small" title="维度胜场分布" style={{ marginTop: 16 }}>
+              <SelectionCriterionBreakdown rows={selectionCriterionRows} modes={selectionModes} />
+            </Card>
+          ) : null}
+
           {selectionPairRows.length ? (
             <Table
               style={{ marginTop: 16 }}
@@ -711,6 +1150,14 @@ export const ExperimentInsightsPanels: React.FC<ExperimentInsightsPanelsProps> =
                   title: '比较次数',
                   dataIndex: 'comparison_count',
                   render: value => value || 0,
+                },
+                {
+                  title: 'A 胜率',
+                  render: (_, record) => `${formatNumber(record.mode_a_win_rate)}%`,
+                },
+                {
+                  title: 'B 胜率',
+                  render: (_, record) => `${formatNumber(record.mode_b_win_rate)}%`,
                 },
                 {
                   title: 'A 胜',
@@ -758,7 +1205,9 @@ export const ExperimentInsightsPanels: React.FC<ExperimentInsightsPanelsProps> =
                     return (
                       <Space direction="vertical" size={0}>
                         <Text>{`${value.wins || 0} 胜 / ${value.losses || 0} 负`}</Text>
-                        <Text type="secondary">{`${value.ties || 0} 平 / ${value.comparison_count || 0} 次`}</Text>
+                        <Text type="secondary">
+                          {`${formatNumber(value.win_rate)}% 胜率 / ${value.ties || 0} 平`}
+                        </Text>
                       </Space>
                     )
                   },

@@ -1450,6 +1450,9 @@ async def graph_query(
     def filter_pairwise_edges(edges):
         return [e for e in edges if isinstance(e.get("id_set"), (list, tuple)) and len(e["id_set"]) == 2]
 
+    def score_edge_overlap(edge, focus_entities):
+        return sum(1 for entity_name in edge.get("id_set", []) if entity_name in focus_entities)
+
     # 获取所有相关的二元关系
     relation_context = None
     if relation_keywords:
@@ -1472,6 +1475,33 @@ async def graph_query(
         edge_datas = sorted(
             edge_datas, key=lambda x: (x["rank"], x["weight"]), reverse=True
         )
+
+        focus_entity_names = set()
+        if entity_keywords:
+            entity_results = await entities_vdb.query(entity_keywords, top_k=query_param.top_k)
+            focus_entity_names = {
+                str(item.get("entity_name"))
+                for item in entity_results
+                if isinstance(item, dict) and item.get("entity_name")
+            }
+            if focus_entity_names:
+                overlapped_edge_datas = [
+                    edge for edge in edge_datas if score_edge_overlap(edge, focus_entity_names) > 0
+                ]
+                if overlapped_edge_datas:
+                    edge_datas = sorted(
+                        overlapped_edge_datas,
+                        key=lambda x: (
+                            score_edge_overlap(x, focus_entity_names),
+                            x["rank"],
+                            x["weight"],
+                        ),
+                        reverse=True,
+                    )
+                    logger.info(
+                        "graph query retained %s pairwise edges after entity overlap filtering",
+                        len(edge_datas),
+                    )
         edge_datas = truncate_list_by_token_size(
             edge_datas,
             key=lambda x: x["description"],
@@ -1483,6 +1513,7 @@ async def graph_query(
             for f in e["id_set"]:
                 if await knowledge_hypergraph_inst.has_vertex(f):
                     entity_names.add(f)
+        entity_names = sorted(entity_names)
         node_datas = await asyncio.gather(
             *[knowledge_hypergraph_inst.get_vertex(entity_name) for entity_name in entity_names]
         )
@@ -1494,6 +1525,7 @@ async def graph_query(
             for k, n, d in zip(entity_names, node_datas, node_degrees)
             if n is not None
         ]
+        graph_node_datas = list(node_datas)
         node_datas = truncate_list_by_token_size(
             node_datas,
             key=lambda x: x["description"],
@@ -1580,7 +1612,7 @@ async def graph_query(
                     "additional_properties": n.get("additional_properties", "UNKNOWN"),
                     "rank": n["rank"]
                 }
-                for i, n in enumerate(node_datas)
+                for i, n in enumerate(graph_node_datas)
             ],
             "hyperedges": [
                 {

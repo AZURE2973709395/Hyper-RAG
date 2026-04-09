@@ -14,7 +14,11 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from hyperrag import HyperRAG, QueryParam
 from hyperrag.utils import EmbeddingFunc
 
-from experiment_dataset_adapter import compute_answer_match_metrics, normalize_jsonl_item
+from experiment_dataset_adapter import (
+    compute_answer_match_metrics,
+    normalize_answer_text,
+    normalize_jsonl_item,
+)
 from experiment_store import ExperimentStore
 from logging_context import scoped_logging_context
 
@@ -346,24 +350,67 @@ def _result_collection_stats(entries: List[Dict[str, Any]]) -> Dict[str, Any]:
             "avg_entity_count": 0.0,
             "avg_hyperedge_count": 0.0,
             "avg_text_unit_count": 0.0,
+            "avg_context_char_count": 0.0,
+            "avg_context_redundancy_ratio": 0.0,
+            "avg_evidence_density": 0.0,
+            "avg_answer_context_ratio": 0.0,
         }
 
     answer_lengths: List[int] = []
     entity_counts: List[int] = []
     hyperedge_counts: List[int] = []
     text_unit_counts: List[int] = []
+    context_char_counts: List[int] = []
+    context_redundancy_ratios: List[float] = []
+    evidence_density_scores: List[float] = []
+    answer_context_ratios: List[float] = []
 
     for entry in entries:
         result = entry.get("result")
-        answer_lengths.append(len(_answer_to_text(result)))
+        answer_length = len(_answer_to_text(result))
+        answer_lengths.append(answer_length)
         if isinstance(result, dict):
-            entity_counts.append(len(result.get("entities") or []))
-            hyperedge_counts.append(len(result.get("hyperedges") or []))
-            text_unit_counts.append(len(result.get("text_units") or []))
+            entity_count = len(result.get("entities") or [])
+            hyperedge_count = len(result.get("hyperedges") or [])
+            text_units = result.get("text_units") or []
+            text_unit_count = len(text_units)
+
+            entity_counts.append(entity_count)
+            hyperedge_counts.append(hyperedge_count)
+            text_unit_counts.append(text_unit_count)
+
+            normalized_text_units = []
+            context_char_count = 0
+            for text_unit in text_units:
+                content = ""
+                if isinstance(text_unit, dict):
+                    content = str(text_unit.get("content") or "")
+                elif text_unit is not None:
+                    content = str(text_unit)
+                context_char_count += len(content)
+                normalized = normalize_answer_text(content)
+                if normalized:
+                    normalized_text_units.append(normalized)
+
+            duplicate_count = len(normalized_text_units) - len(set(normalized_text_units))
+            context_char_counts.append(context_char_count)
+            context_redundancy_ratios.append(
+                duplicate_count / text_unit_count if text_unit_count else 0.0
+            )
+            evidence_density_scores.append(
+                (entity_count + hyperedge_count) / max(text_unit_count, 1)
+            )
+            answer_context_ratios.append(
+                answer_length / max(context_char_count, 1) if context_char_count else 0.0
+            )
         else:
             entity_counts.append(0)
             hyperedge_counts.append(0)
             text_unit_counts.append(0)
+            context_char_counts.append(0)
+            context_redundancy_ratios.append(0.0)
+            evidence_density_scores.append(0.0)
+            answer_context_ratios.append(0.0)
 
     count = len(entries)
     return {
@@ -372,6 +419,80 @@ def _result_collection_stats(entries: List[Dict[str, Any]]) -> Dict[str, Any]:
         "avg_entity_count": round(sum(entity_counts) / count, 2),
         "avg_hyperedge_count": round(sum(hyperedge_counts) / count, 2),
         "avg_text_unit_count": round(sum(text_unit_counts) / count, 2),
+        "avg_context_char_count": round(sum(context_char_counts) / count, 2),
+        "avg_context_redundancy_ratio": round(sum(context_redundancy_ratios) / count, 4),
+        "avg_evidence_density": round(sum(evidence_density_scores) / count, 4),
+        "avg_answer_context_ratio": round(sum(answer_context_ratios) / count, 4),
+    }
+
+
+def _response_evidence_support_metrics(
+    result: Any,
+    gold_answers: List[str],
+) -> Dict[str, bool]:
+    normalized_answers = [
+        normalize_answer_text(answer)
+        for answer in (gold_answers or [])
+        if normalize_answer_text(answer)
+    ]
+    if not normalized_answers or not isinstance(result, dict):
+        return {
+            "entity_hit": False,
+            "relation_hit": False,
+            "text_hit": False,
+            "combined_hit": False,
+        }
+
+    entities = result.get("entities") or []
+    hyperedges = result.get("hyperedges") or []
+    text_units = result.get("text_units") or []
+
+    entity_corpus = normalize_answer_text(
+        " ".join(
+            [
+                " ".join(
+                    str(item.get(key) or "")
+                    for key in ("entity_name", "description", "additional_properties")
+                )
+                for item in entities
+                if isinstance(item, dict)
+            ]
+        )
+    )
+    relation_corpus = normalize_answer_text(
+        " ".join(
+            [
+                " ".join(
+                    [
+                        " ".join(str(value) for value in (item.get("entity_set") or [])),
+                        str(item.get("description") or ""),
+                        str(item.get("keywords") or ""),
+                    ]
+                )
+                for item in hyperedges
+                if isinstance(item, dict)
+            ]
+        )
+    )
+    text_corpus = normalize_answer_text(
+        " ".join(
+            [
+                str(item.get("content") or "")
+                for item in text_units
+                if isinstance(item, dict)
+            ]
+        )
+    )
+    combined_corpus = " ".join(part for part in (entity_corpus, relation_corpus, text_corpus) if part)
+
+    def _has_hit(corpus: str) -> bool:
+        return bool(corpus) and any(answer in corpus for answer in normalized_answers)
+
+    return {
+        "entity_hit": _has_hit(entity_corpus),
+        "relation_hit": _has_hit(relation_corpus),
+        "text_hit": _has_hit(text_corpus),
+        "combined_hit": _has_hit(combined_corpus),
     }
 
 
@@ -815,6 +936,11 @@ class ExperimentRunner:
             "lock_reason": "阶段已完成或失败，若需修改请从该阶段重跑",
         }
 
+    def _stage_allow_rerun(self, run: Dict[str, Any], stage: Dict[str, Any]) -> bool:
+        if run.get("status") == "RUNNING":
+            return False
+        return stage.get("status") in {"SUCCESS", "FAILED", "WAITING_APPROVAL", "PAUSED"}
+
     def _decorate_run(self, run: Dict[str, Any]) -> Dict[str, Any]:
         decorated = deepcopy(run)
         snapshot = decorated.get("config_snapshot") or {}
@@ -827,6 +953,7 @@ class ExperimentRunner:
             stage["config_editable"] = edit_state["editable"]
             stage["config_edit_scope"] = edit_state["scope"]
             stage["config_lock_reason"] = edit_state["lock_reason"]
+            stage["allow_rerun"] = self._stage_allow_rerun(decorated, stage)
         return decorated
 
     def get_run_detail(self, run_id: str) -> Dict[str, Any]:
@@ -1021,6 +1148,32 @@ class ExperimentRunner:
 
     async def continue_all(self, run_id: str) -> Dict[str, Any]:
         return await self.start_run(run_id, mode="continue_all")
+
+    async def rerun_from_stage(self, run_id: str, stage_id: str, mode: str = "continue_all") -> Dict[str, Any]:
+        run = self.ensure_run_configuration(run_id)
+        stage = next((item for item in run.get("stages", []) if item.get("stage_id") == stage_id), None)
+        if stage is None:
+            raise ValueError(f"Stage '{stage_id}' does not exist in run '{run_id}'")
+        if not self._stage_allow_rerun(run, stage):
+            raise ValueError(f"Stage '{stage_id}' 当前状态不支持重跑")
+        if run_id in self.active_tasks and not self.active_tasks[run_id].done():
+            raise ValueError(f"Run '{run_id}' is already running")
+
+        clear_working_dir = stage_id <= "04_knowledge_build"
+        reason = f"user requested rerun from stage with mode={mode}"
+        self._reset_run_from_stage(
+            run_id,
+            stage_id,
+            reason=reason,
+            clear_working_dir=clear_working_dir,
+        )
+        self._backend_log(
+            logging.INFO,
+            f"Rerun requested from stage with mode={mode} clear_working_dir={clear_working_dir}",
+            run_id=run_id,
+            stage_id=stage_id,
+        )
+        return await self.start_run(run_id, mode=mode)
 
     def _get_mode(self, run_id: str) -> str:
         return self.control_flags.get(run_id, {}).get("mode", "auto")
@@ -1290,7 +1443,14 @@ class ExperimentRunner:
             func=run_embedding,
         )
 
-    def _reset_run_from_stage(self, run_id: str, from_stage_id: str, *, reason: str):
+    def _reset_run_from_stage(
+        self,
+        run_id: str,
+        from_stage_id: str,
+        *,
+        reason: str,
+        clear_working_dir: bool = False,
+    ):
         run = self.store.get_run(run_id)
         if run is None:
             return
@@ -1328,9 +1488,18 @@ class ExperimentRunner:
                 },
             )
 
+        if not reset_started:
+            raise ValueError(f"Stage '{from_stage_id}' does not exist in run '{run_id}'")
+
         working_dir = self._run_working_dir(run)
-        if working_dir.exists():
+        if clear_working_dir and working_dir.exists():
             shutil.rmtree(working_dir)
+            self._backend_log(
+                logging.WARNING,
+                f"Removed HyperRAG working directory during reset: {working_dir}",
+                run_id=run_id,
+                stage_id=from_stage_id,
+            )
 
         self.store.update_run(
             run_id,
@@ -1345,10 +1514,14 @@ class ExperimentRunner:
             f"Run state was reset from {from_stage_id}: {reason}",
             level="WARNING",
             stage_id=from_stage_id,
+            extra={"clear_working_dir": clear_working_dir},
         )
         self._backend_log(
             logging.WARNING,
-            f"Run state was reset from {from_stage_id}: {reason}",
+            (
+                f"Run state was reset from {from_stage_id}: {reason} "
+                f"clear_working_dir={clear_working_dir}"
+            ),
             run_id=run_id,
             stage_id=from_stage_id,
         )
@@ -1362,7 +1535,12 @@ class ExperimentRunner:
                 "embedding profile changed, rebuilding knowledge index with current settings "
                 f"(existing={existing_profile}, current={current_profile})"
             )
-            self._reset_run_from_stage(run["run_id"], "04_knowledge_build", reason=reason)
+            self._reset_run_from_stage(
+                run["run_id"],
+                "04_knowledge_build",
+                reason=reason,
+                clear_working_dir=True,
+            )
             run = self.store.get_run(run["run_id"]) or run
 
         self._persist_run_embedding_profile(run, current_profile, stage_id=run.get("current_stage"))
@@ -2610,6 +2788,10 @@ class ExperimentRunner:
                 exact_match_sum = 0.0
                 token_f1_sum = 0.0
                 evaluated_count = 0
+                entity_hit_count = 0
+                relation_hit_count = 0
+                text_hit_count = 0
+                combined_hit_count = 0
                 for question_index, answers in enumerate(gold_answers):
                     response_entry = response_lookup.get(question_index)
                     if response_entry is None:
@@ -2622,11 +2804,31 @@ class ExperimentRunner:
                     )
                     exact_match_sum += match_metrics["exact_match"]
                     token_f1_sum += match_metrics["token_f1"]
+                    support_metrics = _response_evidence_support_metrics(
+                        response_entry.get("result"),
+                        answers,
+                    )
+                    entity_hit_count += 1 if support_metrics["entity_hit"] else 0
+                    relation_hit_count += 1 if support_metrics["relation_hit"] else 0
+                    text_hit_count += 1 if support_metrics["text_hit"] else 0
+                    combined_hit_count += 1 if support_metrics["combined_hit"] else 0
                     evaluated_count += 1
                 automatic_metrics_by_mode[mode] = {
                     "evaluated_count": evaluated_count,
                     "exact_match": round(100 * exact_match_sum / max(evaluated_count, 1), 2) if evaluated_count else 0.0,
                     "token_f1": round(100 * token_f1_sum / max(evaluated_count, 1), 2) if evaluated_count else 0.0,
+                    "entity_answer_hit_rate": round(100 * entity_hit_count / max(evaluated_count, 1), 2)
+                    if evaluated_count
+                    else 0.0,
+                    "relation_answer_hit_rate": round(100 * relation_hit_count / max(evaluated_count, 1), 2)
+                    if evaluated_count
+                    else 0.0,
+                    "text_answer_hit_rate": round(100 * text_hit_count / max(evaluated_count, 1), 2)
+                    if evaluated_count
+                    else 0.0,
+                    "combined_answer_hit_rate": round(100 * combined_hit_count / max(evaluated_count, 1), 2)
+                    if evaluated_count
+                    else 0.0,
                 }
 
             records = _read_json(self._scoring_artifact_path(run, mode), default=[])
@@ -2650,6 +2852,8 @@ class ExperimentRunner:
                 "scored_item_count": len(records),
                 "criterion_averages": criterion_averages,
                 "average_score": average_score,
+                "automatic_metrics": automatic_metrics_by_mode.get(mode, {}),
+                "response_stats": response_stats_by_mode.get(mode, {}),
             }
 
         if not summary_by_mode and stage.get("metrics", {}).get("task_count", 0) > 0:
@@ -2890,13 +3094,26 @@ class ExperimentRunner:
                 response = await self._call_stage_llm(run, stage["stage_id"], prompt)
                 parsed = self._parse_selection_result(response)
                 overall_winner = parsed["overall_winner"]
+                mapped_criteria = {}
+                for criterion_name, criterion_item in (parsed.get("criteria") or {}).items():
+                    raw_winner = criterion_item.get("winner")
+                    mapped_criteria[criterion_name] = {
+                        **criterion_item,
+                        "winner": (
+                            item["mode_a"]
+                            if raw_winner == "answer_1"
+                            else item["mode_b"]
+                            if raw_winner == "answer_2"
+                            else "tie"
+                        ),
+                    }
                 results.append(
                     {
                         "mode_a": item["mode_a"],
                         "mode_b": item["mode_b"],
                         "question_index": item["question_index"],
                         "question": item["question"],
-                        "criteria": parsed["criteria"],
+                        "criteria": mapped_criteria,
                         "answer_1_wins": parsed["answer_1_wins"],
                         "answer_2_wins": parsed["answer_2_wins"],
                         "tie_count": parsed["tie_count"],
@@ -2959,6 +3176,8 @@ class ExperimentRunner:
         results = _read_json(self._stage_artifact_path(run, "08_selection_results.json"), default=[])
         winner_matrix: Dict[str, Dict[str, Any]] = {}
         pair_summaries: Dict[str, Dict[str, Any]] = {}
+        mode_stats: Dict[str, Dict[str, Any]] = {}
+        criterion_summary: Dict[str, Dict[str, Any]] = {}
 
         if not results and stage.get("metrics", {}).get("comparison_pair_count", 0) > 0:
             raise ValueError("Selection evaluation produced no successful results")
@@ -2966,6 +3185,14 @@ class ExperimentRunner:
         for item in results:
             mode_a = item["mode_a"]
             mode_b = item["mode_b"]
+            mode_stats.setdefault(
+                mode_a,
+                {"mode": mode_a, "wins": 0, "losses": 0, "ties": 0, "comparison_count": 0, "elo_score": 1000.0},
+            )
+            mode_stats.setdefault(
+                mode_b,
+                {"mode": mode_b, "wins": 0, "losses": 0, "ties": 0, "comparison_count": 0, "elo_score": 1000.0},
+            )
             pair_key = f"{mode_a}__vs__{mode_b}"
             pair_summary = pair_summaries.setdefault(
                 pair_key,
@@ -2980,30 +3207,96 @@ class ExperimentRunner:
             pair_summary["winner_counts"][item["overall_winner"]] = (
                 pair_summary["winner_counts"].get(item["overall_winner"], 0) + 1
             )
+            mode_stats[mode_a]["comparison_count"] += 1
+            mode_stats[mode_b]["comparison_count"] += 1
+            if item["overall_winner"] == mode_a:
+                mode_stats[mode_a]["wins"] += 1
+                mode_stats[mode_b]["losses"] += 1
+            elif item["overall_winner"] == mode_b:
+                mode_stats[mode_b]["wins"] += 1
+                mode_stats[mode_a]["losses"] += 1
+            else:
+                mode_stats[mode_a]["ties"] += 1
+                mode_stats[mode_b]["ties"] += 1
+
+            rating_a = mode_stats[mode_a]["elo_score"]
+            rating_b = mode_stats[mode_b]["elo_score"]
+            expected_a = 1 / (1 + 10 ** ((rating_b - rating_a) / 400))
+            expected_b = 1 / (1 + 10 ** ((rating_a - rating_b) / 400))
+            score_a = 1.0 if item["overall_winner"] == mode_a else 0.0 if item["overall_winner"] == mode_b else 0.5
+            score_b = 1.0 if item["overall_winner"] == mode_b else 0.0 if item["overall_winner"] == mode_a else 0.5
+            k_factor = 24
+            mode_stats[mode_a]["elo_score"] = rating_a + k_factor * (score_a - expected_a)
+            mode_stats[mode_b]["elo_score"] = rating_b + k_factor * (score_b - expected_b)
+
+            for criterion_name, criterion_item in (item.get("criteria") or {}).items():
+                criterion_block = criterion_summary.setdefault(
+                    criterion_name,
+                    {
+                        "criterion": criterion_name,
+                        "winner_counts": {"tie": 0},
+                    },
+                )
+                winner = str(criterion_item.get("winner") or "tie")
+                criterion_block["winner_counts"][winner] = (
+                    criterion_block["winner_counts"].get(winner, 0) + 1
+                )
 
         for pair_summary in pair_summaries.values():
             mode_a = pair_summary["mode_a"]
             mode_b = pair_summary["mode_b"]
+            comparison_count = max(pair_summary["comparison_count"], 1)
+            mode_a_wins = pair_summary["winner_counts"].get(mode_a, 0)
+            mode_b_wins = pair_summary["winner_counts"].get(mode_b, 0)
+            tie_count = pair_summary["winner_counts"].get("tie", 0)
+            pair_summary["mode_a_win_rate"] = round(100 * mode_a_wins / comparison_count, 2)
+            pair_summary["mode_b_win_rate"] = round(100 * mode_b_wins / comparison_count, 2)
+            pair_summary["tie_rate"] = round(100 * tie_count / comparison_count, 2)
+            pair_summary["dominance"] = round(100 * (mode_a_wins - mode_b_wins) / comparison_count, 2)
             winner_matrix.setdefault(mode_a, {})
             winner_matrix.setdefault(mode_b, {})
             winner_matrix[mode_a][mode_b] = {
-                "wins": pair_summary["winner_counts"].get(mode_a, 0),
-                "losses": pair_summary["winner_counts"].get(mode_b, 0),
-                "ties": pair_summary["winner_counts"].get("tie", 0),
+                "wins": mode_a_wins,
+                "losses": mode_b_wins,
+                "ties": tie_count,
                 "comparison_count": pair_summary["comparison_count"],
+                "win_rate": pair_summary["mode_a_win_rate"],
+                "dominance": pair_summary["dominance"],
             }
             winner_matrix[mode_b][mode_a] = {
-                "wins": pair_summary["winner_counts"].get(mode_b, 0),
-                "losses": pair_summary["winner_counts"].get(mode_a, 0),
-                "ties": pair_summary["winner_counts"].get("tie", 0),
+                "wins": mode_b_wins,
+                "losses": mode_a_wins,
+                "ties": tie_count,
                 "comparison_count": pair_summary["comparison_count"],
+                "win_rate": pair_summary["mode_b_win_rate"],
+                "dominance": round(-pair_summary["dominance"], 2),
             }
+
+        for stats in mode_stats.values():
+            comparison_count = max(stats["comparison_count"], 1)
+            decisive_count = max(stats["wins"] + stats["losses"], 1)
+            stats["win_rate"] = round(100 * stats["wins"] / comparison_count, 2)
+            stats["non_tie_win_rate"] = round(100 * stats["wins"] / decisive_count, 2)
+            stats["tie_rate"] = round(100 * stats["ties"] / comparison_count, 2)
+            stats["net_win_rate"] = round(100 * (stats["wins"] - stats["losses"]) / comparison_count, 2)
+            stats["elo_score"] = round(stats["elo_score"], 2)
+
+        ranked_modes = sorted(
+            mode_stats.values(),
+            key=lambda item: (item["elo_score"], item["win_rate"], item["wins"]),
+            reverse=True,
+        )
 
         selection_summary = {
             "generated_at": _now_iso(),
+            "mode_count": len(mode_stats),
             "comparison_pair_count": len(pair_summaries),
             "winner_matrix": winner_matrix,
             "pairs": list(pair_summaries.values()),
+            "mode_stats": mode_stats,
+            "ranked_modes": ranked_modes,
+            "criterion_summary": criterion_summary,
+            "best_mode": ranked_modes[0]["mode"] if ranked_modes else None,
         }
         summary_path = self._stage_artifact_path(run, "08_selection_summary.json")
         _write_json(summary_path, selection_summary)
@@ -3017,10 +3310,14 @@ class ExperimentRunner:
 
         metrics = dict(stage.get("metrics", {}))
         metrics["pair_summary_count"] = len(pair_summaries)
+        metrics["best_mode"] = selection_summary["best_mode"]
         self.store.update_stage(run["run_id"], stage["stage_id"], {"metrics": metrics})
         self._backend_log(
             logging.INFO,
-            f"Selection evaluation finalized: pair_summary_count={len(pair_summaries)}",
+            (
+                f"Selection evaluation finalized: pair_summary_count={len(pair_summaries)} "
+                f"best_mode={selection_summary['best_mode']}"
+            ),
             run_id=run["run_id"],
             stage_id=stage["stage_id"],
         )

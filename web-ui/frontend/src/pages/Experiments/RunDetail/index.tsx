@@ -410,6 +410,33 @@ const RunDetailPage: React.FC = () => {
     }
   }
 
+  const handleRerunFromStage = (stage: ExperimentStage) => {
+    if (!runId) {
+      return
+    }
+    Modal.confirm({
+      title: `从“${stage.stage_name}”开始重跑`,
+      content:
+        '系统会清空当前阶段及其后续阶段的工件、进度与结果，然后从该阶段重新执行。前置阶段产物会尽量保留。',
+      okText: '确认重跑',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: async () => {
+        setActionLoading(true)
+        setLiveLogSessionKey(previous => previous + 1)
+        try {
+          await experimentApi.rerunFromStage(runId, stage.stage_id, 'continue_all')
+          message.success(`已从 ${stage.stage_name} 重新启动`)
+          await loadRun({ silent: true })
+        } catch (error: any) {
+          message.error(`阶段重跑失败: ${error.message}`)
+        } finally {
+          setActionLoading(false)
+        }
+      }
+    })
+  }
+
   const handlePreviewArtifact = async (artifactId: string) => {
     if (!runId) {
       return
@@ -999,6 +1026,13 @@ const RunDetailPage: React.FC = () => {
                           {renderStatusTag(selectedStage.status)}
                           {selectedStage.batchable ? <Tag color="purple">Batched</Tag> : null}
                         </Space>
+                      }
+                      extra={
+                        selectedStage.allow_rerun ? (
+                          <Button danger loading={actionLoading} onClick={() => handleRerunFromStage(selectedStage)}>
+                            从当前阶段重跑
+                          </Button>
+                        ) : null
                       }
                     >
                       <Row gutter={[16, 16]}>
