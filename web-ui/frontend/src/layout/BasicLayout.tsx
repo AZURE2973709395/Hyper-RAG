@@ -25,9 +25,9 @@ export const GlobalUserInfo = React.createContext<Partial<User.UserEntity>>({})
 
 const BasicLayout: React.FC = props => {
   const { t } = useTranslation()
-  const [pathname, setPathname] = useState(window.location.hash.replace('#', ''))
   const navigate = useNavigate()
   const location = useLocation()
+  const [pathname, setPathname] = useState(location.pathname)
   const matchRoute = matchRoutes(routers, location)
 
   const [showLayout, setShowLayout] = useState(false)
@@ -73,9 +73,9 @@ const BasicLayout: React.FC = props => {
   }
 
   useEffect(() => {
-    setPathname(window.location.hash.replace('#', ''))
+    setPathname(location.pathname)
     setShowLayout(!matchRoute?.[matchRoute?.length - 1]?.route?.hideLayout)
-  }, [window.location.hash])
+  }, [location.pathname, matchRoute])
 
   useAsyncEffect(async () => {
     if (pathname !== '/login') {

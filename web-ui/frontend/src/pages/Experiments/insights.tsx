@@ -1,16 +1,20 @@
-import React, { useMemo } from 'react'
+import React, { useMemo, useState } from 'react'
+import { InfoCircleOutlined } from '@ant-design/icons'
 import {
   Alert,
   Card,
   Col,
   Empty,
+  InputNumber,
   Progress,
   Row,
+  Select,
   Space,
   Spin,
   Statistic,
   Table,
   Tag,
+  Tooltip,
   Typography,
 } from 'antd'
 import {
@@ -80,6 +84,158 @@ function getCriterionLabel(criterion: string) {
   return CRITERIA_LABEL_MAP[criterion] || criterion
 }
 
+type MetricHelpConfig = {
+  label: string
+  formula: string
+  description: string
+}
+
+const DIAGNOSTIC_METRIC_HELP: Record<string, MetricHelpConfig> = {
+  exact_match: {
+    label: 'EM',
+    formula: 'EM = 完全匹配题数 / 题目总数 × 100%',
+    description: '预测答案在归一化后与某个标准答案完全一致则记为命中，衡量严格正确率。',
+  },
+  precision: {
+    label: '精确率',
+    formula: 'Precision = 重合词数 / 预测答案词数 × 100%',
+    description: '表示生成答案中有多少内容与标准答案重合，值越高说明答案更少“多说”。',
+  },
+  recall: {
+    label: '召回率',
+    formula: 'Recall = 重合词数 / 标准答案词数 × 100%',
+    description: '表示标准答案中的关键信息被回答覆盖了多少，值越高说明答案漏掉的信息更少。',
+  },
+  token_f1: {
+    label: 'F1',
+    formula: 'F1 = 2 × Precision × Recall / (Precision + Recall)',
+    description: '综合平衡精确率与召回率，适合衡量答案与标准答案的整体词面接近程度。',
+  },
+  support_precision: {
+    label: '支撑精确率',
+    formula: '支撑精确率 = 有效证据块数 / 检索证据块总数 × 100%',
+    description: '衡量检索出的文本块中有多少是真正与参考支撑上下文对齐的有效证据。',
+  },
+  support_recall: {
+    label: '支撑召回率',
+    formula: '支撑召回率 = 已覆盖支撑片段数 / 支撑片段总数 × 100%',
+    description: '衡量参考支撑上下文中有多少片段被当前检索结果成功覆盖。',
+  },
+  support_f1: {
+    label: '支撑F1',
+    formula: '支撑F1 = 2 × 支撑精确率 × 支撑召回率 / (支撑精确率 + 支撑召回率)',
+    description: '综合衡量证据检索的准确性与完整性，用于反映检索阶段是否真正找对了支撑证据。',
+  },
+  combined_answer_hit_rate: {
+    label: '综合证据命中',
+    formula: '命中率 = 综合命中题数 / 题目总数 × 100%',
+    description: '只要实体、关系、文本三类证据的合并结果中包含标准答案，就记为命中。',
+  },
+  entity_answer_hit_rate: {
+    label: '实体命中',
+    formula: '命中率 = 实体证据命中题数 / 题目总数 × 100%',
+    description: '统计检索到的实体信息中是否直接覆盖标准答案。',
+  },
+  relation_answer_hit_rate: {
+    label: '关系命中',
+    formula: '命中率 = 关系证据命中题数 / 题目总数 × 100%',
+    description: '统计检索到的关系边或超边信息中是否直接覆盖标准答案。',
+  },
+  text_answer_hit_rate: {
+    label: '文本命中',
+    formula: '命中率 = 文本证据命中题数 / 题目总数 × 100%',
+    description: '统计检索出的文本块内容中是否直接包含标准答案。',
+  },
+  avg_evidence_density: {
+    label: '证据密度',
+    formula: '证据密度 = (实体数 + 关系数) / 文本块数',
+    description: '衡量每个文本块平均承载多少结构化证据，越高通常说明信息更集中。',
+  },
+  avg_context_redundancy_ratio: {
+    label: '上下文冗余',
+    formula: '冗余率 = 重复文本块数 / 文本块总数 × 100%',
+    description: '衡量检索上下文中重复内容的比例，越高说明重复堆料越明显。',
+  },
+  noise_rate: {
+    label: '噪声率',
+    formula: '噪声率 = 无效证据块数 / 检索证据块总数 × 100%',
+    description: '表示检索出的文本块中有多少与支撑上下文无关，越低越好。',
+  },
+  useful_context_ratio: {
+    label: '有效上下文占比',
+    formula: '有效上下文占比 = 有效证据块数 / 检索证据块总数 × 100%',
+    description: '与噪声率互补，表示检索上下文中真正有帮助的证据比例。',
+  },
+  avg_answer_context_ratio: {
+    label: '答案/上下文比',
+    formula: '答案/上下文比 = 答案长度 / 上下文总长度 × 100%',
+    description: '衡量输入了多少上下文才产出当前答案，可辅助判断检索是否过量。',
+  },
+  faithfulness: {
+    label: '忠实性',
+    formula: '忠实性 = 被证据支持的答案Token数 / 答案Token总数 × 100%',
+    description: '启发式衡量答案内容有多少能够在检索证据中找到支撑，越高越好。',
+  },
+  hallucination_rate: {
+    label: '幻觉率',
+    formula: '幻觉率 = 1 - 忠实性',
+    description: '启发式衡量答案中有多少内容无法被当前证据支持，越低越好。',
+  },
+  graph_path_hit_rate: {
+    label: '图谱路径命中',
+    formula: '命中率 = 同时命中实体证据与关系证据的题数 / 题目总数 × 100%',
+    description: '启发式指标，表示图谱中的实体线索和关系线索是否共同覆盖了参考支撑上下文。',
+  },
+  minimal_support_set_coverage: {
+    label: '最小支持覆盖',
+    formula: '覆盖率 = 已命中的最小支持证据数 / 最小支持证据集大小 × 100%',
+    description: '以问题所需的最小支撑证据集为目标，衡量系统实际覆盖了其中多少关键证据。',
+  },
+  minimal_support_set_hit_rate: {
+    label: '最小支持命中',
+    formula: '命中率 = 完整覆盖最小支持集的问题数 / 题目总数 × 100%',
+    description: '只有当问题所需的最小支撑证据全部被检索到时才记为命中，适合论文主结论使用。',
+  },
+  key_evidence_mrr: {
+    label: '关键证据 MRR',
+    formula: 'MRR = 平均(1 / 首个关键证据排名) × 100%',
+    description: '衡量首个关键证据是否排在前面，越高说明排序越利于 LLM 直接利用。',
+  },
+  key_evidence_ndcg_at_5: {
+    label: '关键证据 nDCG@5',
+    formula: 'nDCG@5 = DCG@5 / IDCG@5 × 100%',
+    description: '衡量前 5 个检索结果中关键证据的排序质量，越高说明高价值证据越集中在前列。',
+  },
+  avg_context_char_count: {
+    label: '平均上下文长度',
+    formula: '平均上下文长度 = 上下文总字符数 / 回答总数',
+    description: '统计单次回答平均消耗的上下文字符规模。',
+  },
+}
+
+function renderMetricHeader(metricKey: string) {
+  const config = DIAGNOSTIC_METRIC_HELP[metricKey]
+  if (!config) {
+    return <span>{metricKey}</span>
+  }
+  return (
+    <Space size={4}>
+      <span>{config.label}</span>
+      <Tooltip
+        title={
+          <div style={{ maxWidth: 320 }}>
+            <div style={{ fontWeight: 600, marginBottom: 6 }}>{config.label}</div>
+            <div style={{ marginBottom: 6 }}>{config.formula}</div>
+            <div>{config.description}</div>
+          </div>
+        }
+      >
+        <InfoCircleOutlined style={{ color: '#8c8c8c' }} />
+      </Tooltip>
+    </Space>
+  )
+}
+
 export function getSummaryArtifactId(
   artifacts: ExperimentRunArtifact[] | undefined,
   artifactId: string
@@ -104,6 +260,20 @@ type ExperimentScoringRow = {
   criterion_averages: Record<string, number>
   automatic_metrics: Record<string, number>
   response_stats: Record<string, number>
+}
+
+type ExperimentLowScoreCaseRow = {
+  key: string
+  rank: number
+  mode: string
+  question_index: number
+  question: string
+  average_score: number
+  weakest_criterion?: string | null
+  weakest_score?: number
+  criterion_scores?: Record<string, number>
+  answer_preview?: string
+  reference_preview?: string
 }
 
 type SelectionRankedRow = {
@@ -421,7 +591,155 @@ type ScoringDiagnosticsTableProps = {
   rows: ExperimentScoringRow[]
 }
 
-const ScoringDiagnosticsTable: React.FC<ScoringDiagnosticsTableProps> = ({ rows }) => {
+type MetricTableField = {
+  key: string
+  source: 'automatic' | 'response'
+  width?: number
+  transform?: (value: unknown) => number
+}
+
+const ANSWER_MATCH_FIELDS: MetricTableField[] = [
+  { key: 'exact_match', source: 'automatic', width: 96 },
+  { key: 'precision', source: 'automatic', width: 110 },
+  { key: 'recall', source: 'automatic', width: 110 },
+  { key: 'token_f1', source: 'automatic', width: 96 },
+]
+
+const EVIDENCE_COVERAGE_FIELDS: MetricTableField[] = [
+  { key: 'support_precision', source: 'automatic', width: 124 },
+  { key: 'support_recall', source: 'automatic', width: 124 },
+  { key: 'support_f1', source: 'automatic', width: 112 },
+  { key: 'combined_answer_hit_rate', source: 'automatic', width: 120 },
+  { key: 'entity_answer_hit_rate', source: 'automatic', width: 110 },
+  { key: 'relation_answer_hit_rate', source: 'automatic', width: 110 },
+  { key: 'text_answer_hit_rate', source: 'automatic', width: 110 },
+  { key: 'graph_path_hit_rate', source: 'automatic', width: 124 },
+]
+
+const CONTEXT_QUALITY_FIELDS: MetricTableField[] = [
+  { key: 'avg_evidence_density', source: 'response', width: 110 },
+  {
+    key: 'avg_context_redundancy_ratio',
+    source: 'response',
+    width: 120,
+    transform: value => Number(value || 0) * 100,
+  },
+  { key: 'noise_rate', source: 'automatic', width: 110 },
+  { key: 'useful_context_ratio', source: 'automatic', width: 136 },
+  {
+    key: 'avg_answer_context_ratio',
+    source: 'response',
+    width: 130,
+    transform: value => Number(value || 0) * 100,
+  },
+  { key: 'faithfulness', source: 'automatic', width: 110 },
+  { key: 'hallucination_rate', source: 'automatic', width: 110 },
+  { key: 'avg_context_char_count', source: 'response', width: 130 },
+]
+
+const PAPER_CORE_FIELDS: MetricTableField[] = [
+  { key: 'minimal_support_set_coverage', source: 'automatic', width: 132 },
+  { key: 'minimal_support_set_hit_rate', source: 'automatic', width: 132 },
+  { key: 'key_evidence_mrr', source: 'automatic', width: 128 },
+  { key: 'key_evidence_ndcg_at_5', source: 'automatic', width: 146 },
+]
+
+const HIGHLIGHT_RETRIEVAL_FIELDS: MetricTableField[] = [
+  { key: 'token_f1', source: 'automatic', width: 96 },
+  { key: 'support_f1', source: 'automatic', width: 112 },
+  { key: 'useful_context_ratio', source: 'automatic', width: 136 },
+  { key: 'faithfulness', source: 'automatic', width: 110 },
+  { key: 'graph_path_hit_rate', source: 'automatic', width: 124 },
+]
+
+function getMetricFieldValue(record: ExperimentScoringRow, field: MetricTableField) {
+  const source = field.source === 'automatic' ? record.automatic_metrics : record.response_stats
+  const rawValue = source?.[field.key]
+  return field.transform ? field.transform(rawValue) : rawValue
+}
+
+type MetricComparisonChartProps = {
+  rows: ExperimentScoringRow[]
+  fields: MetricTableField[]
+  caption: string
+}
+
+const MetricComparisonChart: React.FC<MetricComparisonChartProps> = ({ rows, fields, caption }) => {
+  if (!rows.length || !fields.length) {
+    return <Empty description="暂无指标图表" />
+  }
+
+  return (
+    <div>
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+          gap: 12,
+        }}
+      >
+        {fields.map(field => (
+          <div
+            key={field.key}
+            style={{
+              borderRadius: 16,
+              padding: 14,
+              border: '1px solid #e5eef9',
+              background: 'linear-gradient(180deg, rgba(248,250,252,0.96) 0%, rgba(255,255,255,1) 100%)',
+            }}
+          >
+            <div style={{ marginBottom: 12 }}>{renderMetricHeader(field.key)}</div>
+            <Space direction="vertical" size={10} style={{ width: '100%' }}>
+              {rows.map((row, index) => {
+                const value = Number(getMetricFieldValue(row, field) || 0)
+                const percent = toScorePercent(value)
+                const color = getModeColor(index)
+                return (
+                  <div key={`${field.key}-${row.mode}`}>
+                    <Space style={{ width: '100%', justifyContent: 'space-between' }}>
+                      <Text strong style={{ color }}>
+                        {row.mode}
+                      </Text>
+                      <Text>{formatNumber(value)}</Text>
+                    </Space>
+                    <div
+                      style={{
+                        marginTop: 6,
+                        height: 10,
+                        borderRadius: 999,
+                        background: '#edf2f7',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: `${percent}%`,
+                          height: '100%',
+                          borderRadius: 999,
+                          background: `linear-gradient(90deg, ${color} 0%, ${color}aa 100%)`,
+                          boxShadow: `0 4px 12px ${color}22`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )
+              })}
+            </Space>
+          </div>
+        ))}
+      </div>
+      <Text type="secondary" style={{ display: 'block', marginTop: 10 }}>
+        {caption}
+      </Text>
+    </div>
+  )
+}
+
+const ScoringDiagnosticsTable: React.FC<
+  ScoringDiagnosticsTableProps & {
+    fields: MetricTableField[]
+  }
+> = ({ rows, fields }) => {
   if (!rows.length) {
     return <Empty description="暂无检索诊断结果" />
   }
@@ -441,56 +759,12 @@ const ScoringDiagnosticsTable: React.FC<ScoringDiagnosticsTableProps> = ({ rows 
           width: 120,
           render: value => <Text strong>{value}</Text>,
         },
-        {
-          title: 'EM',
-          width: 96,
-          render: (_, record) => formatNumber(record.automatic_metrics?.exact_match),
-        },
-        {
-          title: 'F1',
-          width: 96,
-          render: (_, record) => formatNumber(record.automatic_metrics?.token_f1),
-        },
-        {
-          title: '综合证据命中',
-          width: 120,
-          render: (_, record) => formatNumber(record.automatic_metrics?.combined_answer_hit_rate),
-        },
-        {
-          title: '实体命中',
-          width: 110,
-          render: (_, record) => formatNumber(record.automatic_metrics?.entity_answer_hit_rate),
-        },
-        {
-          title: '关系命中',
-          width: 110,
-          render: (_, record) => formatNumber(record.automatic_metrics?.relation_answer_hit_rate),
-        },
-        {
-          title: '文本命中',
-          width: 110,
-          render: (_, record) => formatNumber(record.automatic_metrics?.text_answer_hit_rate),
-        },
-        {
-          title: '证据密度',
-          width: 110,
-          render: (_, record) => formatNumber(record.response_stats?.avg_evidence_density),
-        },
-        {
-          title: '上下文冗余',
-          width: 120,
-          render: (_, record) => formatNumber(Number(record.response_stats?.avg_context_redundancy_ratio || 0) * 100),
-        },
-        {
-          title: '答案/上下文比',
-          width: 130,
-          render: (_, record) => formatNumber(Number(record.response_stats?.avg_answer_context_ratio || 0) * 100),
-        },
-        {
-          title: '平均上下文长度',
-          width: 130,
-          render: (_, record) => formatNumber(record.response_stats?.avg_context_char_count),
-        },
+        ...fields.map(field => ({
+          title: renderMetricHeader(field.key),
+          width: field.width || 120,
+          render: (_: unknown, record: ExperimentScoringRow) =>
+            formatNumber(getMetricFieldValue(record, field)),
+        })),
       ]}
     />
   )
@@ -776,6 +1050,8 @@ export const ExperimentInsightsPanels: React.FC<ExperimentInsightsPanelsProps> =
   selectionSummary,
   runSummary,
 }) => {
+  const [lowScoreModeFilter, setLowScoreModeFilter] = useState<string>('ALL')
+  const [lowScoreThreshold, setLowScoreThreshold] = useState<number>(100)
   const mergedScoringSummary = scoringSummary || runSummary?.scoring_summary || null
   const mergedSelectionSummary = selectionSummary || runSummary?.selection_summary || null
 
@@ -817,6 +1093,43 @@ export const ExperimentInsightsPanels: React.FC<ExperimentInsightsPanelsProps> =
         0
       ),
     [scoringRows]
+  )
+
+  const lowScoreRows = useMemo(
+    () =>
+      (mergedScoringSummary?.low_score_cases || []).map(item => ({
+        key: `${item.mode}-${item.question_index}-${item.rank || 0}`,
+        rank: item.rank || 0,
+        mode: item.mode,
+        question_index: item.question_index,
+        question: item.question,
+        average_score: item.average_score,
+        weakest_criterion: item.weakest_criterion,
+        weakest_score: item.weakest_score,
+        criterion_scores: item.criterion_scores || {},
+        answer_preview: item.answer_preview || '',
+        reference_preview: item.reference_preview || '',
+      })),
+    [mergedScoringSummary]
+  ) as ExperimentLowScoreCaseRow[]
+
+  const lowScoreModeOptions = useMemo(() => {
+    const modes = Array.from(new Set(lowScoreRows.map(item => item.mode))).sort()
+    return [
+      { label: '全部模式', value: 'ALL' },
+      ...modes.map(mode => ({ label: mode, value: mode })),
+    ]
+  }, [lowScoreRows])
+
+  const filteredLowScoreRows = useMemo(
+    () =>
+      lowScoreRows.filter(item => {
+        if (lowScoreModeFilter !== 'ALL' && item.mode !== lowScoreModeFilter) {
+          return false
+        }
+        return Number(item.average_score || 0) <= Number(lowScoreThreshold || 100)
+      }),
+    [lowScoreModeFilter, lowScoreRows, lowScoreThreshold]
   )
 
   const selectionModes = useMemo(() => {
@@ -1051,8 +1364,181 @@ export const ExperimentInsightsPanels: React.FC<ExperimentInsightsPanelsProps> =
             <Empty description="暂无评分结果" />
           )}
           {scoringRows.length ? (
-            <Card size="small" title="检索诊断" style={{ marginTop: 16 }}>
-              <ScoringDiagnosticsTable rows={scoringRows} />
+            <Card
+              size="small"
+              title="检索诊断与论文指标"
+              style={{ marginTop: 16 }}
+              extra={<Text type="secondary">已按用途拆分展示，不再堆叠在单表中</Text>}
+            >
+              <Row gutter={[16, 16]} style={{ marginBottom: 4 }}>
+                <Col xs={24} xl={12}>
+                  <Card
+                    size="small"
+                    type="inner"
+                    title="论文核心指标图表"
+                    extra={<Tag color="processing">论文重点</Tag>}
+                  >
+                    <MetricComparisonChart
+                      rows={scoringRows}
+                      fields={PAPER_CORE_FIELDS}
+                      caption="聚焦“是否找到了关键证据、关键证据是否排在前面”这两个论文核心问题。"
+                    />
+                  </Card>
+                </Col>
+                <Col xs={24} xl={12}>
+                  <Card size="small" type="inner" title="关键检索质量图表">
+                    <MetricComparisonChart
+                      rows={scoringRows}
+                      fields={HIGHLIGHT_RETRIEVAL_FIELDS}
+                      caption="优先展示更适合横向比较的高值更优指标，便于快速判断不同模式的整体检索质量。"
+                    />
+                  </Card>
+                </Col>
+              </Row>
+              <Row gutter={[16, 16]}>
+                <Col xs={24} xl={12}>
+                  <Card size="small" type="inner" title="答案匹配指标">
+                    <ScoringDiagnosticsTable rows={scoringRows} fields={ANSWER_MATCH_FIELDS} />
+                  </Card>
+                </Col>
+                <Col xs={24} xl={12}>
+                  <Card
+                    size="small"
+                    type="inner"
+                    title="论文核心指标"
+                    extra={<Tag color="processing">论文重点</Tag>}
+                  >
+                    <ScoringDiagnosticsTable rows={scoringRows} fields={PAPER_CORE_FIELDS} />
+                  </Card>
+                </Col>
+                <Col xs={24}>
+                  <Card size="small" type="inner" title="证据覆盖指标">
+                    <ScoringDiagnosticsTable rows={scoringRows} fields={EVIDENCE_COVERAGE_FIELDS} />
+                  </Card>
+                </Col>
+                <Col xs={24}>
+                  <Card size="small" type="inner" title="上下文质量指标">
+                    <ScoringDiagnosticsTable rows={scoringRows} fields={CONTEXT_QUALITY_FIELDS} />
+                  </Card>
+                </Col>
+              </Row>
+            </Card>
+          ) : null}
+          {lowScoreRows.length ? (
+            <Card
+              size="small"
+              title="低分案例"
+              style={{ marginTop: 16 }}
+              extra={
+                <Text type="secondary">
+                  已记录 {mergedScoringSummary?.low_score_case_count || lowScoreRows.length} 条评分明细中的低分候选，按平均分升序保留前 {lowScoreRows.length} 条
+                </Text>
+              }
+            >
+              <Space wrap style={{ marginBottom: 16 }}>
+                <Select
+                  value={lowScoreModeFilter}
+                  options={lowScoreModeOptions}
+                  onChange={setLowScoreModeFilter}
+                  style={{ width: 180 }}
+                />
+                <Space size={6}>
+                  <Text type="secondary">分数阈值 ≤</Text>
+                  <InputNumber
+                    min={0}
+                    max={100}
+                    value={lowScoreThreshold}
+                    onChange={value => setLowScoreThreshold(Number(value ?? 100))}
+                  />
+                </Space>
+                <Text type="secondary">用于快速筛出最值得做误差分析的问题</Text>
+              </Space>
+              <Table
+                size="small"
+                rowKey="key"
+                dataSource={filteredLowScoreRows}
+                pagination={{ pageSize: 8, showSizeChanger: false }}
+                scroll={{ x: 1300 }}
+                columns={[
+                  {
+                    title: '排名',
+                    dataIndex: 'rank',
+                    width: 72,
+                  },
+                  {
+                    title: '模式',
+                    dataIndex: 'mode',
+                    width: 110,
+                    render: value => <Tag color="blue">{value}</Tag>,
+                  },
+                  {
+                    title: '题号',
+                    dataIndex: 'question_index',
+                    width: 80,
+                    render: value => Number(value) + 1,
+                  },
+                  {
+                    title: '平均分',
+                    dataIndex: 'average_score',
+                    width: 180,
+                    render: value => (
+                      <Space direction="vertical" size={2} style={{ width: '100%' }}>
+                        <Text strong>{formatNumber(value)}</Text>
+                        <Progress
+                          percent={toScorePercent(value)}
+                          showInfo={false}
+                          size="small"
+                          strokeColor={Number(value) < 60 ? '#ff4d4f' : Number(value) < 75 ? '#faad14' : '#1677ff'}
+                        />
+                      </Space>
+                    ),
+                  },
+                  {
+                    title: '最弱维度',
+                    width: 160,
+                    render: (_, record) =>
+                      record.weakest_criterion ? (
+                        <Space direction="vertical" size={2}>
+                          <Text>{getCriterionLabel(record.weakest_criterion)}</Text>
+                          <Text type="secondary">{formatNumber(record.weakest_score)}</Text>
+                        </Space>
+                      ) : (
+                        '-'
+                      ),
+                  },
+                  {
+                    title: '问题',
+                    dataIndex: 'question',
+                    width: 260,
+                    render: value => (
+                      <Text style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                        {value || '-'}
+                      </Text>
+                    ),
+                  },
+                  {
+                    title: '答案摘要',
+                    dataIndex: 'answer_preview',
+                    width: 340,
+                    render: value => (
+                      <Text type="secondary" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                        {value || '-'}
+                      </Text>
+                    ),
+                  },
+                  {
+                    title: '参考证据摘要',
+                    dataIndex: 'reference_preview',
+                    width: 340,
+                    render: value => (
+                      <Text type="secondary" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                        {value || '-'}
+                      </Text>
+                    ),
+                  },
+                ]}
+                locale={{ emptyText: '当前筛选条件下没有低分案例' }}
+              />
             </Card>
           ) : null}
         </Card>

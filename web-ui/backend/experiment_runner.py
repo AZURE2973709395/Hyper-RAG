@@ -5,6 +5,7 @@ import logging
 import math
 import re
 import shutil
+from collections import Counter
 from copy import deepcopy
 from itertools import combinations
 from datetime import datetime
@@ -208,6 +209,29 @@ def _write_json(path: Path, data: Any):
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
+
+
+def _is_content_moderation_error(error: Exception) -> bool:
+    message = str(error).lower()
+    return "data_inspection_failed" in message or "inappropriate content" in message
+
+
+def _context_preview(text: str, limit: int = 180) -> str:
+    normalized = re.sub(r"\s+", " ", str(text or "")).strip()
+    if len(normalized) <= limit:
+        return normalized
+    return normalized[:limit] + "..."
+
+
+def _record_criterion_scores(record: Dict[str, Any]) -> Dict[str, int]:
+    scores: Dict[str, int] = {}
+    criteria = record.get("criteria", {})
+    if not isinstance(criteria, dict):
+        return scores
+    for criterion, payload in criteria.items():
+        if isinstance(payload, dict):
+            scores[str(criterion)] = _coerce_int(payload.get("score"), default=0, minimum=0, maximum=100)
+    return scores
 
 
 def _normalize_prompt_bundle(payload: Any) -> Dict[str, str]:
@@ -426,21 +450,54 @@ def _result_collection_stats(entries: List[Dict[str, Any]]) -> Dict[str, Any]:
     }
 
 
-def _response_evidence_support_metrics(
-    result: Any,
-    gold_answers: List[str],
-) -> Dict[str, bool]:
-    normalized_answers = [
-        normalize_answer_text(answer)
-        for answer in (gold_answers or [])
-        if normalize_answer_text(answer)
-    ]
-    if not normalized_answers or not isinstance(result, dict):
+SUPPORT_MATCH_THRESHOLD = 0.35
+KEY_EVIDENCE_HIGH_MATCH_THRESHOLD = 0.75
+KEY_EVIDENCE_NDCG_K = 5
+
+
+def _normalize_tokens(text: Any) -> List[str]:
+    normalized = normalize_answer_text(text)
+    return [token for token in normalized.split() if token]
+
+
+def _safe_harmonic_mean(precision: float, recall: float) -> float:
+    if precision <= 0 or recall <= 0:
+        return 0.0
+    return 2 * precision * recall / (precision + recall)
+
+
+def _best_match_score(text: Any, candidates: List[str]) -> float:
+    if not candidates:
+        return 0.0
+    return max(
+        compute_answer_match_metrics(text, [candidate])["token_f1"]
+        for candidate in candidates
+    )
+
+
+def _dcg_at_k(relevances: List[float], k: int) -> float:
+    score = 0.0
+    for index, relevance in enumerate(relevances[:k], start=1):
+        score += (2**relevance - 1) / math.log2(index + 1)
+    return score
+
+
+def _split_reference_segments(reference: Any) -> List[str]:
+    text = str(reference or "").strip()
+    if not text:
+        return []
+    parts = [part.strip() for part in re.split(r"\n\s*\n|\n", text) if part.strip()]
+    return parts or [text]
+
+
+def _extract_result_evidence(result: Any) -> Dict[str, Any]:
+    if not isinstance(result, dict):
         return {
-            "entity_hit": False,
-            "relation_hit": False,
-            "text_hit": False,
-            "combined_hit": False,
+            "entity_corpus": "",
+            "relation_corpus": "",
+            "text_corpus": "",
+            "combined_corpus": "",
+            "text_contents": [],
         }
 
     entities = result.get("entities") or []
@@ -474,16 +531,175 @@ def _response_evidence_support_metrics(
             ]
         )
     )
-    text_corpus = normalize_answer_text(
-        " ".join(
-            [
-                str(item.get("content") or "")
-                for item in text_units
-                if isinstance(item, dict)
-            ]
-        )
-    )
+    text_contents = [
+        str(item.get("content") or "")
+        for item in text_units
+        if isinstance(item, dict) and str(item.get("content") or "").strip()
+    ]
+    text_corpus = normalize_answer_text(" ".join(text_contents))
     combined_corpus = " ".join(part for part in (entity_corpus, relation_corpus, text_corpus) if part)
+    return {
+        "entity_corpus": entity_corpus,
+        "relation_corpus": relation_corpus,
+        "text_corpus": text_corpus,
+        "combined_corpus": combined_corpus,
+        "text_contents": text_contents,
+    }
+
+
+def _support_retrieval_metrics(result: Any, reference: Any) -> Dict[str, float]:
+    payload = _extract_result_evidence(result)
+    text_contents = payload["text_contents"]
+    reference_segments = _split_reference_segments(reference)
+    if not text_contents or not reference_segments:
+        return {
+            "support_precision": 0.0,
+            "support_recall": 0.0,
+            "support_f1": 0.0,
+            "noise_rate": 0.0,
+            "useful_context_ratio": 0.0,
+        }
+
+    useful_unit_count = 0
+    for text_unit in text_contents:
+        best_match = max(
+            compute_answer_match_metrics(text_unit, [segment])["token_f1"]
+            for segment in reference_segments
+        )
+        if best_match >= SUPPORT_MATCH_THRESHOLD:
+            useful_unit_count += 1
+
+    covered_segment_count = 0
+    for segment in reference_segments:
+        best_match = max(
+            compute_answer_match_metrics(segment, [text_unit])["token_f1"]
+            for text_unit in text_contents
+        )
+        if best_match >= SUPPORT_MATCH_THRESHOLD:
+            covered_segment_count += 1
+
+    support_precision = useful_unit_count / max(len(text_contents), 1)
+    support_recall = covered_segment_count / max(len(reference_segments), 1)
+    support_f1 = _safe_harmonic_mean(support_precision, support_recall)
+    return {
+        "support_precision": round(100 * support_precision, 2),
+        "support_recall": round(100 * support_recall, 2),
+        "support_f1": round(100 * support_f1, 2),
+        "noise_rate": round(100 * (1 - support_precision), 2),
+        "useful_context_ratio": round(100 * support_precision, 2),
+    }
+
+
+def _minimal_support_set_metrics(result: Any, reference: Any) -> Dict[str, float]:
+    payload = _extract_result_evidence(result)
+    text_contents = payload["text_contents"]
+    reference_segments = _split_reference_segments(reference)
+    if not text_contents or not reference_segments:
+        return {
+            "minimal_support_set_coverage": 0.0,
+            "minimal_support_set_hit_rate": 0.0,
+        }
+
+    covered_segment_count = 0
+    for segment in reference_segments:
+        best_match = _best_match_score(segment, text_contents)
+        if best_match >= SUPPORT_MATCH_THRESHOLD:
+            covered_segment_count += 1
+
+    coverage = covered_segment_count / max(len(reference_segments), 1)
+    hit_rate = 1.0 if covered_segment_count == len(reference_segments) else 0.0
+    return {
+        "minimal_support_set_coverage": round(100 * coverage, 2),
+        "minimal_support_set_hit_rate": round(100 * hit_rate, 2),
+    }
+
+
+def _key_evidence_ranking_metrics(result: Any, reference: Any) -> Dict[str, float]:
+    payload = _extract_result_evidence(result)
+    text_contents = payload["text_contents"]
+    reference_segments = _split_reference_segments(reference)
+    if not text_contents or not reference_segments:
+        return {
+            "key_evidence_mrr": 0.0,
+            "key_evidence_ndcg_at_5": 0.0,
+        }
+
+    relevance_scores = [
+        _best_match_score(text_unit, reference_segments)
+        for text_unit in text_contents
+    ]
+
+    reciprocal_rank = 0.0
+    for index, relevance in enumerate(relevance_scores, start=1):
+        if relevance >= SUPPORT_MATCH_THRESHOLD:
+            reciprocal_rank = 1.0 / index
+            break
+
+    graded_relevances = [
+        2.0 if relevance >= KEY_EVIDENCE_HIGH_MATCH_THRESHOLD else 1.0 if relevance >= SUPPORT_MATCH_THRESHOLD else 0.0
+        for relevance in relevance_scores
+    ]
+    ideal_relevances = sorted(graded_relevances, reverse=True)
+    dcg_at_k = _dcg_at_k(graded_relevances, KEY_EVIDENCE_NDCG_K)
+    idcg_at_k = _dcg_at_k(ideal_relevances, KEY_EVIDENCE_NDCG_K)
+    ndcg_at_k = dcg_at_k / idcg_at_k if idcg_at_k > 0 else 0.0
+    return {
+        "key_evidence_mrr": round(100 * reciprocal_rank, 2),
+        "key_evidence_ndcg_at_5": round(100 * ndcg_at_k, 2),
+    }
+
+
+def _faithfulness_metrics(result: Any) -> Dict[str, float]:
+    payload = _extract_result_evidence(result)
+    answer_counter = Counter(_normalize_tokens(_answer_to_text(result)))
+    evidence_counter = Counter(_normalize_tokens(payload["combined_corpus"]))
+    if not answer_counter:
+        return {"faithfulness": 0.0, "hallucination_rate": 0.0}
+
+    supported_token_count = sum(
+        min(count, evidence_counter.get(token, 0))
+        for token, count in answer_counter.items()
+    )
+    total_answer_token_count = sum(answer_counter.values())
+    faithfulness = supported_token_count / max(total_answer_token_count, 1)
+    return {
+        "faithfulness": round(100 * faithfulness, 2),
+        "hallucination_rate": round(100 * (1 - faithfulness), 2),
+    }
+
+
+def _graph_path_hit(result: Any, reference: Any) -> bool:
+    payload = _extract_result_evidence(result)
+    reference_text = str(reference or "").strip()
+    if not reference_text or not payload["entity_corpus"] or not payload["relation_corpus"]:
+        return False
+    entity_match = compute_answer_match_metrics(payload["entity_corpus"], [reference_text])["token_f1"]
+    relation_match = compute_answer_match_metrics(payload["relation_corpus"], [reference_text])["token_f1"]
+    return entity_match >= SUPPORT_MATCH_THRESHOLD and relation_match >= SUPPORT_MATCH_THRESHOLD
+
+
+def _response_evidence_support_metrics(
+    result: Any,
+    gold_answers: List[str],
+) -> Dict[str, bool]:
+    normalized_answers = [
+        normalize_answer_text(answer)
+        for answer in (gold_answers or [])
+        if normalize_answer_text(answer)
+    ]
+    if not normalized_answers or not isinstance(result, dict):
+        return {
+            "entity_hit": False,
+            "relation_hit": False,
+            "text_hit": False,
+            "combined_hit": False,
+        }
+
+    payload = _extract_result_evidence(result)
+    entity_corpus = payload["entity_corpus"]
+    relation_corpus = payload["relation_corpus"]
+    text_corpus = payload["text_corpus"]
+    combined_corpus = payload["combined_corpus"]
 
     def _has_hit(corpus: str) -> bool:
         return bool(corpus) and any(answer in corpus for answer in normalized_answers)
@@ -596,7 +812,7 @@ class ExperimentRunner:
             "06_answer_generation": {
                 "params": {
                     "batch_size": 5,
-                    "answer_modes": ["hyper", "naive"],
+                    "answer_modes": ["llm", "naive", "graph", "hyper"],
                 },
                 "model": deepcopy(llm_model),
                 "query": {
@@ -780,7 +996,7 @@ class ExperimentRunner:
         snapshot["question_target_count"] = ((question_config.get("params") or {}).get("question_target_count")) or 20
         snapshot["question_batch_size"] = ((question_config.get("params") or {}).get("batch_size")) or 5
         snapshot["response_batch_size"] = ((answer_config.get("params") or {}).get("batch_size")) or 5
-        snapshot["answer_modes"] = ((answer_config.get("params") or {}).get("answer_modes")) or ["hyper", "naive"]
+        snapshot["answer_modes"] = ((answer_config.get("params") or {}).get("answer_modes")) or ["llm", "naive", "graph", "hyper"]
         snapshot["eval_batch_size"] = ((scoring_config.get("params") or {}).get("batch_size")) or 5
         snapshot["auto_continue"] = _coerce_bool(snapshot.get("auto_continue"), default=False)
         return snapshot
@@ -2244,12 +2460,80 @@ class ExperimentRunner:
         batch_def = manifest[batch_index]
         unique_contexts = _read_json(self._stage_artifact_path(run, "03_unique_contexts.json"), default=[])
         batch_contexts = unique_contexts[batch_def["start"] : batch_def["end"]]
+        failed_items = list(stage.get("failed_items", []))
 
         working_dir = self._ensure_run_working_dir(run, stage_id=stage["stage_id"])
         rag = self._build_run_hyperrag(run, stage_id=stage["stage_id"], working_dir=working_dir)
 
         start_time = datetime.now()
-        await rag.ainsert(batch_contexts)
+        batch_success_count = len(batch_contexts)
+        batch_failed_count = 0
+        try:
+            await rag.ainsert(batch_contexts)
+        except Exception as batch_error:
+            if not _is_content_moderation_error(batch_error):
+                raise
+
+            batch_success_count = 0
+            batch_failed_count = 0
+            self.store.append_run_log(
+                run["run_id"],
+                (
+                    f"Knowledge build batch hit content moderation, fallback to single-item insert: "
+                    f"batch={batch_def['batch_id']} index_range={batch_def['start']}-{batch_def['end']}"
+                ),
+                stage_id=stage["stage_id"],
+                level="WARNING",
+                extra={
+                    "batch_id": batch_def["batch_id"],
+                    "start": batch_def["start"],
+                    "end": batch_def["end"],
+                    "error": str(batch_error),
+                },
+            )
+            self._backend_log(
+                logging.WARNING,
+                (
+                    f"Knowledge build batch hit content moderation, retrying per item: "
+                    f"batch={batch_def['batch_id']} start={batch_def['start']} end={batch_def['end']}"
+                ),
+                run_id=run["run_id"],
+                stage_id=stage["stage_id"],
+            )
+
+            for offset, context in enumerate(batch_contexts):
+                context_index = batch_def["start"] + offset
+                try:
+                    await rag.ainsert([context])
+                    batch_success_count += 1
+                except Exception as item_error:
+                    if not _is_content_moderation_error(item_error):
+                        raise
+                    batch_failed_count += 1
+                    failed_record = {
+                        "index": context_index,
+                        "batch_id": batch_def["batch_id"],
+                        "error_code": "data_inspection_failed",
+                        "error": str(item_error),
+                        "context_preview": _context_preview(context),
+                    }
+                    failed_items.append(failed_record)
+                    self.store.append_run_log(
+                        run["run_id"],
+                        f"Knowledge build item skipped by content moderation: index={context_index}",
+                        stage_id=stage["stage_id"],
+                        level="WARNING",
+                        extra=failed_record,
+                    )
+                    self._backend_log(
+                        logging.WARNING,
+                        (
+                            f"Knowledge build item skipped by content moderation: index={context_index} "
+                            f"batch={batch_def['batch_id']}"
+                        ),
+                        run_id=run["run_id"],
+                        stage_id=stage["stage_id"],
+                    )
         duration_ms = int((datetime.now() - start_time).total_seconds() * 1000)
         new_batch_done = batch_index + 1
         progress = round(new_batch_done * 100 / max(stage.get("batch_total", 1), 1), 2)
@@ -2257,6 +2541,9 @@ class ExperimentRunner:
         metrics = dict(stage.get("metrics", {}))
         metrics["last_batch_duration_ms"] = duration_ms
         metrics["last_batch_size"] = len(batch_contexts)
+        metrics["last_batch_success_count"] = batch_success_count
+        metrics["last_batch_failed_count"] = batch_failed_count
+        metrics["failed_count"] = len(failed_items)
 
         self.store.update_stage(
             run["run_id"],
@@ -2266,20 +2553,30 @@ class ExperimentRunner:
                 "progress": progress,
                 "duration_ms": _elapsed_ms(stage.get("started_at")),
                 "metrics": metrics,
+                "failed_items": failed_items,
                 "allow_resume": new_batch_done < stage.get("batch_total", 0),
             },
         )
         self.store.append_run_log(
             run["run_id"],
-            f"Knowledge build batch finished: {new_batch_done}/{stage.get('batch_total')} ({len(batch_contexts)} items)",
+            (
+                f"Knowledge build batch finished: {new_batch_done}/{stage.get('batch_total')} "
+                f"({batch_success_count} success, {batch_failed_count} skipped)"
+            ),
             stage_id=stage["stage_id"],
-            extra={"duration_ms": duration_ms, "batch_size": len(batch_contexts)},
+            extra={
+                "duration_ms": duration_ms,
+                "batch_size": len(batch_contexts),
+                "success_count": batch_success_count,
+                "failed_count": batch_failed_count,
+            },
         )
         self._backend_log(
             logging.INFO,
             (
                 f"Knowledge build batch finished: batch={new_batch_done}/{stage.get('batch_total')} "
-                f"items={len(batch_contexts)} duration_ms={duration_ms}"
+                f"items={len(batch_contexts)} success_count={batch_success_count} "
+                f"failed_count={batch_failed_count} duration_ms={duration_ms}"
             ),
             run_id=run["run_id"],
             stage_id=stage["stage_id"],
@@ -2468,7 +2765,7 @@ class ExperimentRunner:
             raise ValueError("Questions artifact is empty, please finish question generation first")
         stage_config = self._stage_config(run, stage["stage_id"])
         params = stage_config.get("params") or {}
-        modes = list(params.get("answer_modes") or ["hyper", "naive"])
+        modes = list(params.get("answer_modes") or ["llm", "naive", "graph", "hyper"])
         batch_size = _coerce_int(params.get("batch_size"), default=5, minimum=1)
         tasks = []
         for mode in modes:
@@ -2776,8 +3073,10 @@ class ExperimentRunner:
         summary_by_mode: Dict[str, Any] = {}
         overall_scores = []
         response_stats_by_mode: Dict[str, Any] = {}
+        refs = _read_json(self._stage_artifact_path(run, "05_questions_ref.json"), default=[])
         gold_answers = _read_json(self._gold_answers_path(run), default=[])
         automatic_metrics_by_mode: Dict[str, Any] = {}
+        low_score_candidates: List[Dict[str, Any]] = []
 
         for mode in modes:
             response_entries = _read_json(self._response_artifact_path(run, mode), default=[])
@@ -2786,24 +3085,71 @@ class ExperimentRunner:
 
             if gold_answers:
                 exact_match_sum = 0.0
+                precision_sum = 0.0
+                recall_sum = 0.0
                 token_f1_sum = 0.0
+                support_precision_sum = 0.0
+                support_recall_sum = 0.0
+                support_f1_sum = 0.0
+                noise_rate_sum = 0.0
+                useful_context_ratio_sum = 0.0
+                faithfulness_sum = 0.0
+                hallucination_sum = 0.0
+                minimal_support_set_coverage_sum = 0.0
+                minimal_support_set_hit_rate_sum = 0.0
+                key_evidence_mrr_sum = 0.0
+                key_evidence_ndcg_at_5_sum = 0.0
                 evaluated_count = 0
                 entity_hit_count = 0
                 relation_hit_count = 0
                 text_hit_count = 0
                 combined_hit_count = 0
+                graph_path_hit_count = 0
                 for question_index, answers in enumerate(gold_answers):
                     response_entry = response_lookup.get(question_index)
                     if response_entry is None:
                         continue
                     if not isinstance(answers, list) or not answers:
                         continue
+                    reference_text = response_entry.get("reference") or (
+                        refs[question_index] if question_index < len(refs) else ""
+                    )
                     match_metrics = compute_answer_match_metrics(
                         _answer_to_text(response_entry.get("result")),
                         answers,
                     )
                     exact_match_sum += match_metrics["exact_match"]
+                    precision_sum += match_metrics["precision"]
+                    recall_sum += match_metrics["recall"]
                     token_f1_sum += match_metrics["token_f1"]
+                    support_metrics = _support_retrieval_metrics(
+                        response_entry.get("result"),
+                        reference_text,
+                    )
+                    support_precision_sum += support_metrics["support_precision"] / 100
+                    support_recall_sum += support_metrics["support_recall"] / 100
+                    support_f1_sum += support_metrics["support_f1"] / 100
+                    noise_rate_sum += support_metrics["noise_rate"] / 100
+                    useful_context_ratio_sum += support_metrics["useful_context_ratio"] / 100
+                    faithfulness_metrics = _faithfulness_metrics(response_entry.get("result"))
+                    faithfulness_sum += faithfulness_metrics["faithfulness"] / 100
+                    hallucination_sum += faithfulness_metrics["hallucination_rate"] / 100
+                    minimal_support_metrics = _minimal_support_set_metrics(
+                        response_entry.get("result"),
+                        reference_text,
+                    )
+                    minimal_support_set_coverage_sum += (
+                        minimal_support_metrics["minimal_support_set_coverage"] / 100
+                    )
+                    minimal_support_set_hit_rate_sum += (
+                        minimal_support_metrics["minimal_support_set_hit_rate"] / 100
+                    )
+                    key_evidence_metrics = _key_evidence_ranking_metrics(
+                        response_entry.get("result"),
+                        reference_text,
+                    )
+                    key_evidence_mrr_sum += key_evidence_metrics["key_evidence_mrr"] / 100
+                    key_evidence_ndcg_at_5_sum += key_evidence_metrics["key_evidence_ndcg_at_5"] / 100
                     support_metrics = _response_evidence_support_metrics(
                         response_entry.get("result"),
                         answers,
@@ -2812,11 +3158,63 @@ class ExperimentRunner:
                     relation_hit_count += 1 if support_metrics["relation_hit"] else 0
                     text_hit_count += 1 if support_metrics["text_hit"] else 0
                     combined_hit_count += 1 if support_metrics["combined_hit"] else 0
+                    graph_path_hit_count += (
+                        1
+                        if _graph_path_hit(
+                            response_entry.get("result"),
+                            reference_text,
+                        )
+                        else 0
+                    )
                     evaluated_count += 1
                 automatic_metrics_by_mode[mode] = {
                     "evaluated_count": evaluated_count,
                     "exact_match": round(100 * exact_match_sum / max(evaluated_count, 1), 2) if evaluated_count else 0.0,
+                    "precision": round(100 * precision_sum / max(evaluated_count, 1), 2) if evaluated_count else 0.0,
+                    "recall": round(100 * recall_sum / max(evaluated_count, 1), 2) if evaluated_count else 0.0,
                     "token_f1": round(100 * token_f1_sum / max(evaluated_count, 1), 2) if evaluated_count else 0.0,
+                    "support_precision": round(100 * support_precision_sum / max(evaluated_count, 1), 2)
+                    if evaluated_count
+                    else 0.0,
+                    "support_recall": round(100 * support_recall_sum / max(evaluated_count, 1), 2)
+                    if evaluated_count
+                    else 0.0,
+                    "support_f1": round(100 * support_f1_sum / max(evaluated_count, 1), 2)
+                    if evaluated_count
+                    else 0.0,
+                    "noise_rate": round(100 * noise_rate_sum / max(evaluated_count, 1), 2)
+                    if evaluated_count
+                    else 0.0,
+                    "useful_context_ratio": round(100 * useful_context_ratio_sum / max(evaluated_count, 1), 2)
+                    if evaluated_count
+                    else 0.0,
+                    "faithfulness": round(100 * faithfulness_sum / max(evaluated_count, 1), 2)
+                    if evaluated_count
+                    else 0.0,
+                    "hallucination_rate": round(100 * hallucination_sum / max(evaluated_count, 1), 2)
+                    if evaluated_count
+                    else 0.0,
+                    "minimal_support_set_coverage": round(
+                        100 * minimal_support_set_coverage_sum / max(evaluated_count, 1),
+                        2,
+                    )
+                    if evaluated_count
+                    else 0.0,
+                    "minimal_support_set_hit_rate": round(
+                        100 * minimal_support_set_hit_rate_sum / max(evaluated_count, 1),
+                        2,
+                    )
+                    if evaluated_count
+                    else 0.0,
+                    "key_evidence_mrr": round(100 * key_evidence_mrr_sum / max(evaluated_count, 1), 2)
+                    if evaluated_count
+                    else 0.0,
+                    "key_evidence_ndcg_at_5": round(
+                        100 * key_evidence_ndcg_at_5_sum / max(evaluated_count, 1),
+                        2,
+                    )
+                    if evaluated_count
+                    else 0.0,
                     "entity_answer_hit_rate": round(100 * entity_hit_count / max(evaluated_count, 1), 2)
                     if evaluated_count
                     else 0.0,
@@ -2827,6 +3225,9 @@ class ExperimentRunner:
                     if evaluated_count
                     else 0.0,
                     "combined_answer_hit_rate": round(100 * combined_hit_count / max(evaluated_count, 1), 2)
+                    if evaluated_count
+                    else 0.0,
+                    "graph_path_hit_rate": round(100 * graph_path_hit_count / max(evaluated_count, 1), 2)
                     if evaluated_count
                     else 0.0,
                 }
@@ -2856,6 +3257,29 @@ class ExperimentRunner:
                 "response_stats": response_stats_by_mode.get(mode, {}),
             }
 
+            for record in records:
+                criterion_scores = _record_criterion_scores(record)
+                weakest_criterion = None
+                weakest_score = None
+                if criterion_scores:
+                    weakest_criterion, weakest_score = min(
+                        criterion_scores.items(),
+                        key=lambda item: (item[1], item[0]),
+                    )
+                low_score_candidates.append(
+                    {
+                        "mode": mode,
+                        "question_index": _coerce_int(record.get("question_index"), default=0, minimum=0),
+                        "question": str(record.get("question") or ""),
+                        "average_score": round(float(record.get("average_score") or 0), 2),
+                        "weakest_criterion": weakest_criterion,
+                        "weakest_score": weakest_score if weakest_score is not None else 0,
+                        "criterion_scores": criterion_scores,
+                        "answer_preview": _context_preview(record.get("answer") or "", limit=260),
+                        "reference_preview": _context_preview(record.get("reference") or "", limit=220),
+                    }
+                )
+
         if not summary_by_mode and stage.get("metrics", {}).get("task_count", 0) > 0:
             raise ValueError("Scoring evaluation produced no successful results")
 
@@ -2869,11 +3293,24 @@ class ExperimentRunner:
             key=lambda item: (item["token_f1"], item["exact_match"]),
             reverse=True,
         )
+        low_score_cases = sorted(
+            low_score_candidates,
+            key=lambda item: (
+                float(item.get("average_score") or 0),
+                float(item.get("weakest_score") or 0),
+                int(item.get("question_index") or 0),
+                str(item.get("mode") or ""),
+            ),
+        )[:50]
+        for rank, item in enumerate(low_score_cases, start=1):
+            item["rank"] = rank
         scoring_summary = {
             "generated_at": _now_iso(),
             "mode_count": len(summary_by_mode),
             "ranked_modes": ranked_modes,
             "best_mode": ranked_modes[0]["mode"] if ranked_modes else None,
+            "low_score_case_count": len(low_score_candidates),
+            "low_score_cases": low_score_cases,
             "by_mode": summary_by_mode,
             "automatic_metrics": {
                 "available": bool(auto_ranked_modes),

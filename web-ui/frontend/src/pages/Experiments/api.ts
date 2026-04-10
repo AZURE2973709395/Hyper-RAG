@@ -265,6 +265,19 @@ export type ExperimentScoringSummary = {
     average_score: number
   }>
   best_mode?: string | null
+  low_score_case_count?: number
+  low_score_cases?: Array<{
+    rank?: number
+    mode: string
+    question_index: number
+    question: string
+    average_score: number
+    weakest_criterion?: string | null
+    weakest_score?: number
+    criterion_scores?: Record<string, number>
+    answer_preview?: string
+    reference_preview?: string
+  }>
   by_mode?: Record<
     string,
     {

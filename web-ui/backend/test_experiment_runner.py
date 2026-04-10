@@ -28,6 +28,7 @@ class FakeQueryParam:
 class FakeHyperRAG:
     insert_sleep_s = 0.0
     require_existing_working_dir = False
+    moderation_block_substrings = set()
 
     def __init__(self, working_dir, llm_model_func=None, embedding_func=None, **kwargs):
         self.working_dir = Path(working_dir)
@@ -46,6 +47,11 @@ class FakeHyperRAG:
             if isinstance(contexts, str):
                 contexts = [contexts]
             for context in contexts:
+                if any(token in context for token in self.moderation_block_substrings):
+                    raise Exception(
+                        "Error code: 400 - {'error': {'message': 'Input data may contain inappropriate content.', "
+                        "'type': 'data_inspection_failed', 'code': 'data_inspection_failed'}}"
+                    )
                 f.write(context.replace("\n", " ") + "\n")
 
     async def aquery(self, question, query_param=None):
@@ -148,6 +154,7 @@ class ExperimentRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.runner = ExperimentRunner(self.store, fake_llm, fake_embedding, load_settings)
         FakeHyperRAG.insert_sleep_s = 0.0
         FakeHyperRAG.require_existing_working_dir = False
+        FakeHyperRAG.moderation_block_substrings = set()
 
     async def asyncTearDown(self):
         self.temp_dir.cleanup()
@@ -240,6 +247,23 @@ class ExperimentRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(stage_map["05_question_generation"]["config_editable"])
         self.assertEqual(stage_map["05_question_generation"]["config_edit_scope"], "full")
         self.assertIn("prompt_template", stage_map["05_question_generation"]["config"])
+
+    async def test_default_answer_modes_include_llm_naive_graph_hyper(self):
+        dataset = self.create_dataset_with_jsonl("default-answer-modes", ["alpha"])
+        run = self.store.create_run(
+            dataset["dataset_id"],
+            "paper_reproduce",
+            "default-answer-modes-run",
+            {},
+        )
+
+        detail = self.runner.get_run_detail(run["run_id"])
+        answer_stage = detail["resolved_stage_configs"]["06_answer_generation"]
+
+        self.assertEqual(
+            answer_stage["params"]["answer_modes"],
+            ["llm", "naive", "graph", "hyper"],
+        )
 
     async def test_update_stage_configuration_supports_pending_stage_override(self):
         dataset = self.create_dataset_with_jsonl("config-update", ["alpha"])
@@ -397,8 +421,51 @@ class ExperimentRunnerTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(working_dir.exists())
         self.assertEqual(run_state["status"], "WAITING_APPROVAL")
+        self.assertEqual(run_state["current_stage"], "04_knowledge_build")
         self.assertEqual(step1_state["status"], "WAITING_APPROVAL")
         self.assertEqual(step1_state["batch_done"], 1)
+
+    async def test_knowledge_build_skips_single_context_when_content_moderation_hits(self):
+        dataset = self.create_dataset_with_jsonl("moderation-fallback", ["safe-a", "blocked-content", "safe-c"])
+        run = self.store.create_run(
+            dataset["dataset_id"],
+            "paper_reproduce",
+            "moderation-fallback-run",
+            {
+                "build_batch_size": 3,
+                "question_target_count": 1,
+                "question_batch_size": 1,
+                "response_batch_size": 1,
+                "answer_modes": ["hyper"],
+                "auto_continue": False,
+            },
+        )
+
+        FakeHyperRAG.moderation_block_substrings = {"blocked-content"}
+        await self.runner.start_run(run["run_id"], mode="auto")
+        await self.wait_for_run(run["run_id"])
+
+        run_state = self.store.get_run(run["run_id"])
+        step1_state = self.store.get_stage(run["run_id"], "04_knowledge_build")
+        insert_log = (Path(run["paths"]["root"]) / "hyperrag_workdir" / "insert_log.txt").read_text(encoding="utf-8")
+
+        self.assertEqual(run_state["status"], "SUCCESS")
+        self.assertIsNone(run_state["current_stage"])
+        self.assertEqual(step1_state["status"], "SUCCESS")
+        self.assertEqual(step1_state["batch_done"], 1)
+        self.assertEqual(step1_state["metrics"]["last_batch_success_count"], 2)
+        self.assertEqual(step1_state["metrics"]["last_batch_failed_count"], 1)
+        self.assertEqual(step1_state["metrics"]["failed_count"], 1)
+        self.assertEqual(len(step1_state["failed_items"]), 1)
+        self.assertEqual(step1_state["failed_items"][0]["index"], 1)
+        self.assertEqual(step1_state["failed_items"][0]["error_code"], "data_inspection_failed")
+        self.assertIn("blocked-content", step1_state["failed_items"][0]["context_preview"])
+        self.assertIn("safe-a", insert_log)
+        self.assertIn("safe-c", insert_log)
+        self.assertNotIn("blocked-content\n", insert_log)
+        self.assertTrue(
+            any("fallback to single-item insert" in log["message"] for log in run_state["logs"])
+        )
 
     async def test_retry_resets_stage4_and_downstream_outputs_when_embedding_profile_changes(self):
         dataset = self.create_dataset_with_jsonl("embedding-reset", ["alpha", "beta"])
@@ -580,6 +647,9 @@ class ExperimentRunnerTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn("response_stats", scoring_summary)
         self.assertIn("automatic_metrics", scoring_summary)
+        self.assertIn("low_score_cases", scoring_summary)
+        self.assertTrue(scoring_summary["low_score_cases"])
+        self.assertIn("weakest_criterion", scoring_summary["low_score_cases"][0])
         self.assertIn("response_stats", scoring_summary["by_mode"]["hyper"])
         self.assertIn("automatic_metrics", scoring_summary["by_mode"]["hyper"])
         self.assertIn("mode_stats", selection_summary)
@@ -681,10 +751,63 @@ class ExperimentRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(scoring_summary["automatic_metrics"]["available"])
         self.assertIn("hyper", scoring_summary["automatic_metrics"]["by_mode"])
         self.assertIn("naive", scoring_summary["response_stats"])
+        self.assertIn("precision", scoring_summary["automatic_metrics"]["by_mode"]["hyper"])
+        self.assertIn("recall", scoring_summary["automatic_metrics"]["by_mode"]["hyper"])
+        self.assertIn("support_precision", scoring_summary["automatic_metrics"]["by_mode"]["hyper"])
+        self.assertIn("support_recall", scoring_summary["automatic_metrics"]["by_mode"]["hyper"])
+        self.assertIn("support_f1", scoring_summary["automatic_metrics"]["by_mode"]["hyper"])
+        self.assertIn("noise_rate", scoring_summary["automatic_metrics"]["by_mode"]["hyper"])
+        self.assertIn("useful_context_ratio", scoring_summary["automatic_metrics"]["by_mode"]["hyper"])
+        self.assertIn("faithfulness", scoring_summary["automatic_metrics"]["by_mode"]["hyper"])
+        self.assertIn("hallucination_rate", scoring_summary["automatic_metrics"]["by_mode"]["hyper"])
+        self.assertIn("graph_path_hit_rate", scoring_summary["automatic_metrics"]["by_mode"]["hyper"])
         self.assertIn("combined_answer_hit_rate", scoring_summary["automatic_metrics"]["by_mode"]["hyper"])
+        self.assertIn("minimal_support_set_coverage", scoring_summary["automatic_metrics"]["by_mode"]["hyper"])
+        self.assertIn("minimal_support_set_hit_rate", scoring_summary["automatic_metrics"]["by_mode"]["hyper"])
+        self.assertIn("key_evidence_mrr", scoring_summary["automatic_metrics"]["by_mode"]["hyper"])
+        self.assertIn("key_evidence_ndcg_at_5", scoring_summary["automatic_metrics"]["by_mode"]["hyper"])
+        self.assertIn("low_score_cases", scoring_summary)
+        self.assertTrue(scoring_summary["low_score_cases"])
         self.assertIn("avg_context_redundancy_ratio", scoring_summary["response_stats"]["naive"])
         self.assertEqual(run_state["status"], "SUCCESS")
         self.assertIsNone(run_state["current_stage"])
+
+    async def test_paper_core_metrics_score_retrieved_support_and_ranking(self):
+        result = {
+            "response": "California law",
+            "entities": [],
+            "hyperedges": [],
+            "text_units": [
+                {"content": "This agreement shall be governed by the laws of California."},
+                {"content": "This sentence is unrelated to the governing law."},
+            ],
+        }
+        reference = "This agreement shall be governed by the laws of California."
+
+        minimal_support_metrics = experiment_runner_module._minimal_support_set_metrics(result, reference)
+        ranking_metrics = experiment_runner_module._key_evidence_ranking_metrics(result, reference)
+
+        self.assertEqual(minimal_support_metrics["minimal_support_set_coverage"], 100.0)
+        self.assertEqual(minimal_support_metrics["minimal_support_set_hit_rate"], 100.0)
+        self.assertEqual(ranking_metrics["key_evidence_mrr"], 100.0)
+        self.assertEqual(ranking_metrics["key_evidence_ndcg_at_5"], 100.0)
+
+    async def test_key_evidence_ranking_metrics_drop_when_support_is_late(self):
+        result = {
+            "response": "California law",
+            "entities": [],
+            "hyperedges": [],
+            "text_units": [
+                {"content": "This sentence is unrelated to the governing law."},
+                {"content": "This agreement shall be governed by the laws of California."},
+            ],
+        }
+        reference = "This agreement shall be governed by the laws of California."
+
+        ranking_metrics = experiment_runner_module._key_evidence_ranking_metrics(result, reference)
+
+        self.assertEqual(ranking_metrics["key_evidence_mrr"], 50.0)
+        self.assertAlmostEqual(ranking_metrics["key_evidence_ndcg_at_5"], 63.09, places=2)
 
     async def test_rerun_from_stage_keeps_working_dir_for_late_stages(self):
         dataset = self.create_dataset_with_items(

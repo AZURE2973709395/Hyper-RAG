@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
     Table,
     Button,
@@ -58,6 +58,8 @@ const HyperDB = () => {
     const [editingHyperedge, setEditingHyperedge] = useState(null);
     const [vertexForm] = Form.useForm();
     const [hyperedgeForm] = Form.useForm();
+    const initRef = useRef(false);
+    const latestRequestIdRef = useRef(0);
 
     // 分页相关状态
     const [verticesPagination, setVerticesPagination] = useState({
@@ -73,39 +75,51 @@ const HyperDB = () => {
 
     // 初始化数据库
     useEffect(() => {
+        if (initRef.current) {
+            return;
+        }
+        initRef.current = true;
         storeGlobalUser.restoreSelectedDatabase();
-        storeGlobalUser.loadDatabases();
+        if (storeGlobalUser.availableDatabases.length === 0) {
+            storeGlobalUser.loadDatabases();
+        }
     }, []);
 
     // 获取数据
-    const fetchData = async (database = storeGlobalUser.selectedDatabase, resetPagination = false) => {
+    const fetchData = useCallback(async (
+        database = storeGlobalUser.selectedDatabase,
+        options = {}
+    ) => {
         if (!database) {
-return;
-}
+            return;
+        }
 
+        const {
+            resetPagination = false,
+            verticesPage,
+            hyperedgesPage,
+            verticesPageSize,
+            hyperedgesPageSize
+        } = options;
+
+        const requestId = latestRequestIdRef.current + 1;
+        latestRequestIdRef.current = requestId;
         setLoading(true);
-        console.log('Fetching data from:', SERVER_URL, 'Database:', database);
 
         // 如果需要重置分页，则重置到第一页
-        const currentVerticesPage = resetPagination ? 1 : verticesPagination.current;
-        const currentHyperedgesPage = resetPagination ? 1 : hyperedgesPagination.current;
+        const currentVerticesPage = verticesPage ?? (resetPagination ? 1 : verticesPagination.current);
+        const currentHyperedgesPage = hyperedgesPage ?? (resetPagination ? 1 : hyperedgesPagination.current);
+        const currentVerticesPageSize = verticesPageSize ?? verticesPagination.pageSize;
+        const currentHyperedgesPageSize = hyperedgesPageSize ?? hyperedgesPagination.pageSize;
 
         try {
-            const verticesUrl = `${SERVER_URL}/db/vertices?database=${encodeURIComponent(database)}&page=${currentVerticesPage}&page_size=${verticesPagination.pageSize}`;
-            const hyperedgesUrl = `${SERVER_URL}/db/hyperedges?database=${encodeURIComponent(database)}&page=${currentHyperedgesPage}&page_size=${hyperedgesPagination.pageSize}`;
-
-            console.log('Making requests to:');
-            console.log('- Vertices:', verticesUrl);
-            console.log('- Hyperedges:', hyperedgesUrl);
+            const verticesUrl = `${SERVER_URL}/db/vertices?database=${encodeURIComponent(database)}&page=${currentVerticesPage}&page_size=${currentVerticesPageSize}`;
+            const hyperedgesUrl = `${SERVER_URL}/db/hyperedges?database=${encodeURIComponent(database)}&page=${currentHyperedgesPage}&page_size=${currentHyperedgesPageSize}`;
 
             const [verticesRes, hyperedgesRes] = await Promise.all([
                 fetch(verticesUrl),
                 fetch(hyperedgesUrl)
             ]);
-
-            console.log('Response status:');
-            console.log('- Vertices:', verticesRes.status, verticesRes.ok);
-            console.log('- Hyperedges:', hyperedgesRes.status, hyperedgesRes.ok);
 
             if (!verticesRes.ok) {
                 throw new Error(`Vertices API failed: ${verticesRes.status} ${verticesRes.statusText}`);
@@ -117,9 +131,9 @@ return;
             const verticesData = await verticesRes.json();
             const hyperedgesData = await hyperedgesRes.json();
 
-            console.log('Data received:');
-            console.log('- Vertices:', verticesData);
-            console.log('- Hyperedges:', hyperedgesData);
+            if (requestId !== latestRequestIdRef.current) {
+                return;
+            }
 
             // 处理vertices数据
             if (verticesData.data) {
@@ -161,16 +175,41 @@ return;
         } catch (error) {
             console.error('Fetch error:', error);
             message.error(t('database.fetch_data_failed') + '：' + error.message);
+        } finally {
+            if (requestId === latestRequestIdRef.current) {
+                setLoading(false);
+            }
         }
-        setLoading(false);
-    };
+    }, [
+        t,
+        verticesPagination.current,
+        verticesPagination.pageSize,
+        hyperedgesPagination.current,
+        hyperedgesPagination.pageSize
+    ]);
 
     // 当数据库选择改变时，重新获取数据
     useEffect(() => {
         if (storeGlobalUser.selectedDatabase) {
-            fetchData(storeGlobalUser.selectedDatabase, true);
+            setVertices([]);
+            setHyperedges([]);
+            setVerticesPagination(prev => ({
+                ...prev,
+                current: 1,
+                total: 0
+            }));
+            setHyperedgesPagination(prev => ({
+                ...prev,
+                current: 1,
+                total: 0
+            }));
+            fetchData(storeGlobalUser.selectedDatabase, {
+                resetPagination: true,
+                verticesPage: 1,
+                hyperedgesPage: 1
+            });
         }
-    }, [storeGlobalUser.selectedDatabase]);
+    }, [fetchData, storeGlobalUser.selectedDatabase]);
 
     // 获取vertex详细信息
     const getVertexDetail = async (vertexId) => {
@@ -557,31 +596,19 @@ return;
 
     // 数据库切换处理
     const onDatabaseChange = () => {
-        // 重置分页
-        setVerticesPagination({
-            current: 1,
-            pageSize: 10,
-            total: 0
-        });
-        setHyperedgesPagination({
-            current: 1,
-            pageSize: 10,
-            total: 0
-        });
-        fetchData(storeGlobalUser.selectedDatabase, true);
+        setVertices([]);
+        setHyperedges([]);
     };
 
     // 处理vertices分页变化
     const handleVerticesTableChange = (pagination) => {
         setVerticesPagination(pagination);
-        // 重新请求数据
         fetchVerticesData(pagination.current, pagination.pageSize);
     };
 
     // 处理hyperedges分页变化
     const handleHyperedgesTableChange = (pagination) => {
         setHyperedgesPagination(pagination);
-        // 重新请求数据
         fetchHyperedgesData(pagination.current, pagination.pageSize);
     };
 
@@ -621,8 +648,9 @@ return;
         } catch (error) {
             console.error('Fetch vertices error:', error);
             message.error(t('database.fetch_data_failed') + '：' + error.message);
+        } finally {
+            setLoading(false);
         }
-        setLoading(false);
     };
 
     // 获取hyperedges数据
@@ -661,8 +689,9 @@ return;
         } catch (error) {
             console.error('Fetch hyperedges error:', error);
             message.error(t('database.fetch_data_failed') + '：' + error.message);
+        } finally {
+            setLoading(false);
         }
-        setLoading(false);
     };
 
     return (

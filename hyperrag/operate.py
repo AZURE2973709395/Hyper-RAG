@@ -1790,6 +1790,15 @@ async def naive_query(
     if query_param.return_type == "json":
         response = {
             "response": response,
+            "entities": [],
+            "hyperedges": [],
+            "text_units": [
+                {
+                    "id": i,
+                    "content": chunk["content"],
+                }
+                for i, chunk in enumerate(maybe_trun_chunks)
+            ],
         }
     return response
 

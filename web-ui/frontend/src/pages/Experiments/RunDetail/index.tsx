@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
+import { QuestionCircleOutlined } from '@ant-design/icons'
 import {
   Alert,
   Button,
@@ -53,6 +54,7 @@ import {
 } from '../insights'
 import { renderStatusTag } from '../status'
 import LiveRunLogFloat from './LiveRunLogFloat'
+import RunKnowledgeGraph from './RunKnowledgeGraph'
 
 const { Title, Text } = Typography
 const { TextArea } = Input
@@ -101,11 +103,11 @@ const CONFIG_FIELD_LABELS: Record<string, string> = {
 }
 
 const ANSWER_MODE_OPTIONS = [
+  { label: 'llm', value: 'llm' },
+  { label: 'naive', value: 'naive' },
+  { label: 'graph', value: 'graph' },
   { label: 'hyper', value: 'hyper' },
   { label: 'hyper-lite', value: 'hyper-lite' },
-  { label: 'graph', value: 'graph' },
-  { label: 'naive', value: 'naive' },
-  { label: 'llm', value: 'llm' },
 ]
 
 const QUESTION_STAGE_OPTIONS = [
@@ -114,8 +116,67 @@ const QUESTION_STAGE_OPTIONS = [
   { label: '3 段问题', value: 3 },
 ]
 
+const STAGE_GUIDE_MAP: Record<
+  string,
+  {
+    goal: string
+    inputs: string[]
+    outputs: string[]
+  }
+> = {
+  '01_dataset_import': {
+    goal: '校验当前运行绑定的数据集与原始文件是否可用，并为后续阶段建立运行目录与基础状态。',
+    inputs: ['已上传的数据集文件', '运行配置快照', '运行目录初始化参数'],
+    outputs: ['导入校验结果', '运行工作目录', '阶段状态与初始化日志'],
+  },
+  '02_normalization': {
+    goal: '把原始数据统一整理成平台内部可处理的规范格式，抽取上下文、问题和参考答案等结构。',
+    inputs: ['原始 JSONL 或导入文件', '数据集 schema 识别规则'],
+    outputs: ['规范化后的 context 记录', 'eval sample 样本', 'schema 统计结果'],
+  },
+  '03_context_dedup': {
+    goal: '对规范化后的上下文进行去重，减少重复知识进入知识库构建阶段。',
+    inputs: ['规范化后的 context 记录'],
+    outputs: ['去重后的唯一上下文集合', '上下文数量统计', '去重阶段日志'],
+  },
+  '04_knowledge_build': {
+    goal: '将去重上下文分批写入 Hyper-RAG 知识库，完成分块、向量化、实体抽取、关系构建与超图写入。',
+    inputs: ['去重后的上下文文本', 'Embedding 配置', '知识抽取 Prompt / LLM 配置', '分块与批处理参数'],
+    outputs: ['文本块向量库', '实体向量库', '关系向量库', '超图/知识库文件', '知识构建统计指标'],
+  },
+  '05_question_generation': {
+    goal: '基于参考上下文或样本内容自动生成实验问题，形成可用于回答与评估的题目集合。',
+    inputs: ['参考上下文', '问题生成 Prompt', '问题阶段数与批处理参数', 'LLM 配置'],
+    outputs: ['生成的问题列表', '问题阶段产物', '问题生成日志与批次进度'],
+  },
+  '06_answer_generation': {
+    goal: '针对每个问题按不同回答模式执行检索与生成，得到答案及其对应的检索证据。',
+    inputs: ['问题列表', '已构建知识库', '回答模式配置', 'Query 参数', 'LLM 配置'],
+    outputs: ['llm / naive / graph / hyper 回答结果', '检索到的实体/关系/文本块', '回答阶段工件与日志'],
+  },
+  '07_scoring_evaluation': {
+    goal: '对生成回答做单答案评分，并结合参考答案与参考证据计算自动化指标。',
+    inputs: ['问题与参考答案', '各模式生成回答', '评分 Prompt', '自动指标计算规则'],
+    outputs: ['评分明细', '自动指标汇总', '低分案例', '评分阶段日志'],
+  },
+  '08_selection_evaluation': {
+    goal: '对多个回答模式进行两两比较，给出偏好选择与解释，用于观察回答层面的相对优劣。',
+    inputs: ['多模式回答结果', '选择评估 Prompt', 'pairwise 对比规则'],
+    outputs: ['选择评估结果', '胜负统计', '偏好解释文本', '选择评估阶段日志'],
+  },
+  '09_result_summary': {
+    goal: '汇总整条流水线的阶段产物、评分结果与选择结果，形成最终运行报告。',
+    inputs: ['所有前序阶段工件', '评分汇总结果', '选择评估结果', '运行元数据'],
+    outputs: ['运行摘要', '结果总览', '阶段概览', '最终报告工件'],
+  },
+}
+
 function getConfigFieldLabel(key: string) {
   return CONFIG_FIELD_LABELS[key] || key
+}
+
+function getStageGuide(stageId?: string | null) {
+  return (stageId && STAGE_GUIDE_MAP[stageId]) || null
 }
 
 function formatConfigValue(value: unknown) {
@@ -162,6 +223,106 @@ function normalizeJsonData(data: unknown) {
     return data as Record<string, unknown>
   }
   return { value: data }
+}
+
+function getArtifactTypeLabel(artifactId: string) {
+  const suffix = artifactId.split('.').pop()?.toLowerCase()
+  if (suffix === 'json') {
+    return 'JSON'
+  }
+  if (suffix === 'jsonl') {
+    return 'JSONL'
+  }
+  if (suffix === 'txt' || suffix === 'log') {
+    return 'TEXT'
+  }
+  return suffix?.toUpperCase() || 'FILE'
+}
+
+function renderArtifactPreviewContent(preview?: ExperimentArtifactPreview | null) {
+  if (!preview) {
+    return <Empty description="暂无可预览内容" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+  }
+
+  if (preview.content_type === 'text') {
+    return (
+      <pre
+        style={{
+          margin: 0,
+          padding: 16,
+          maxHeight: 420,
+          overflow: 'auto',
+          background: '#f7f8fa',
+          borderRadius: 8,
+          whiteSpace: 'pre-wrap',
+          wordBreak: 'break-word'
+        }}
+      >
+        {String(preview.content || '')}
+      </pre>
+    )
+  }
+
+  if (Array.isArray(preview.content) && preview.content.every(item => typeof item === 'string')) {
+    const items = preview.content as string[]
+    return items.length ? (
+      <List
+        size="small"
+        bordered
+        dataSource={items.slice(0, 50)}
+        renderItem={(item, index) => (
+          <List.Item>
+            <Space align="start">
+              <Tag color="blue">{index + 1}</Tag>
+              <Text style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{item}</Text>
+            </Space>
+          </List.Item>
+        )}
+      />
+    ) : (
+      <Empty description="数组内容为空" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+    )
+  }
+
+  return (
+    <JsonViewerBlock
+      data={preview.content}
+      emptyText="暂无可渲染的结构化内容"
+      maxHeight={460}
+    />
+  )
+}
+
+function renderStageGuideTooltip(stage?: ExperimentStage | null) {
+  const guide = getStageGuide(stage?.stage_id)
+  if (!guide) {
+    return '当前阶段暂无说明'
+  }
+  return (
+    <div style={{ maxWidth: 360 }}>
+      <div style={{ fontWeight: 700, marginBottom: 8 }}>{stage?.stage_name || '阶段说明'}</div>
+      <div style={{ marginBottom: 10 }}>
+        <div style={{ fontWeight: 600, marginBottom: 4 }}>主要任务</div>
+        <div style={{ color: '#d9d9d9' }}>{guide.goal}</div>
+      </div>
+      <div style={{ marginBottom: 10 }}>
+        <div style={{ fontWeight: 600, marginBottom: 4 }}>输入</div>
+        {guide.inputs.map(item => (
+          <div key={item} style={{ color: '#d9d9d9' }}>
+            • {item}
+          </div>
+        ))}
+      </div>
+      <div>
+        <div style={{ fontWeight: 600, marginBottom: 4 }}>输出</div>
+        {guide.outputs.map(item => (
+          <div key={item} style={{ color: '#d9d9d9' }}>
+            • {item}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
 }
 
 type JsonViewerBlockProps = {
@@ -219,6 +380,10 @@ const RunDetailPage: React.FC = () => {
   const [questions, setQuestions] = useState<string[] | null>(null)
   const [questionRefs, setQuestionRefs] = useState<string[] | null>(null)
   const [responsesByMode, setResponsesByMode] = useState<Record<string, ExperimentResponseRecord[]> | null>(null)
+  const [stageArtifactPreviewMap, setStageArtifactPreviewMap] = useState<Record<string, ExperimentArtifactPreview | null>>({})
+  const [stageArtifactLoadingMap, setStageArtifactLoadingMap] = useState<Record<string, boolean>>({})
+  const [stageArtifactErrorMap, setStageArtifactErrorMap] = useState<Record<string, string>>({})
+  const [expandedStageArtifactKeys, setExpandedStageArtifactKeys] = useState<string[]>([])
   const [liveLogSessionKey, setLiveLogSessionKey] = useState(0)
   const [selectedStageId, setSelectedStageId] = useState<string | null>(null)
   const [configModalOpen, setConfigModalOpen] = useState(false)
@@ -287,6 +452,13 @@ const RunDetailPage: React.FC = () => {
 
     setSelectedStageId(run.current_stage || run.stages[0]?.stage_id || null)
   }, [run?.current_stage, run?.stages, selectedStageId])
+
+  useEffect(() => {
+    setStageArtifactPreviewMap({})
+    setStageArtifactLoadingMap({})
+    setStageArtifactErrorMap({})
+    setExpandedStageArtifactKeys([])
+  }, [runId, artifactSignature])
 
   useEffect(() => {
     if (!runId) {
@@ -455,6 +627,34 @@ const RunDetailPage: React.FC = () => {
     }
   }
 
+  const handleLoadStageArtifactPreview = async (artifactId: string) => {
+    if (!runId || stageArtifactLoadingMap[artifactId] || stageArtifactPreviewMap[artifactId]) {
+      return
+    }
+
+    setStageArtifactLoadingMap(previous => ({ ...previous, [artifactId]: true }))
+    setStageArtifactErrorMap(previous => {
+      if (!previous[artifactId]) {
+        return previous
+      }
+      const next = { ...previous }
+      delete next[artifactId]
+      return next
+    })
+
+    try {
+      const data = await experimentApi.getRunArtifactPreview(runId, artifactId)
+      setStageArtifactPreviewMap(previous => ({ ...previous, [artifactId]: data }))
+    } catch (error: any) {
+      setStageArtifactErrorMap(previous => ({
+        ...previous,
+        [artifactId]: error.message || '加载阶段工件失败'
+      }))
+    } finally {
+      setStageArtifactLoadingMap(previous => ({ ...previous, [artifactId]: false }))
+    }
+  }
+
   const currentStepIndex = useMemo(() => {
     if (!run?.stages?.length || !run.current_stage) {
       return 0
@@ -481,6 +681,24 @@ const RunDetailPage: React.FC = () => {
       run.stages[0]
     )
   }, [run, selectedStageId])
+
+  const runArtifactsById = useMemo(
+    () =>
+      (run?.artifacts || []).reduce((accumulator, artifact) => {
+        accumulator[artifact.artifact_id] = artifact
+        return accumulator
+      }, {} as Record<string, (typeof run.artifacts)[number]>),
+    [run?.artifacts]
+  )
+
+  const selectedStageArtifacts = useMemo(
+    () =>
+      (selectedStage?.artifact_ids || []).map(artifactId => ({
+        artifactId,
+        artifact: runArtifactsById[artifactId] || null,
+      })),
+    [runArtifactsById, selectedStage?.artifact_ids]
+  )
 
   const editingStage = useMemo(() => {
     if (!run?.stages?.length || !editingStageId) {
@@ -521,6 +739,98 @@ const RunDetailPage: React.FC = () => {
           </Descriptions.Item>
         ))}
       </Descriptions>
+    )
+  }
+
+  const renderStageArtifactPanel = () => {
+    if (!selectedStage) {
+      return null
+    }
+
+    if (!selectedStageArtifacts.length) {
+      return (
+        <Card title="阶段产物">
+          <Empty description="当前阶段还没有产出可展示的工件" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+        </Card>
+      )
+    }
+
+    return (
+      <Card
+        title={
+          <Space wrap>
+            <span>阶段产物</span>
+            <Tag color="blue">{selectedStageArtifacts.length} 个</Tag>
+            <Text type="secondary">点击条目后在当前阶段下内联加载</Text>
+          </Space>
+        }
+      >
+        <Collapse
+          activeKey={expandedStageArtifactKeys}
+          onChange={keys => {
+            const nextKeys = (Array.isArray(keys) ? keys : [keys]).map(key => String(key))
+            setExpandedStageArtifactKeys(nextKeys)
+            nextKeys.forEach(key => {
+              if (!stageArtifactPreviewMap[key] && !stageArtifactLoadingMap[key]) {
+                handleLoadStageArtifactPreview(key)
+              }
+            })
+          }}
+          items={selectedStageArtifacts.map(({ artifactId, artifact }) => ({
+            key: artifactId,
+            label: (
+              <Space wrap>
+                <Text strong>{artifactId}</Text>
+                <Tag>{getArtifactTypeLabel(artifactId)}</Tag>
+                {artifact ? <Tag color="geekblue">{artifact.size_bytes} bytes</Tag> : null}
+              </Space>
+            ),
+            extra: (
+              <Button
+                type="link"
+                size="small"
+                onClick={event => {
+                  event.stopPropagation()
+                  handlePreviewArtifact(artifactId)
+                }}
+              >
+                弹窗预览
+              </Button>
+            ),
+            children: stageArtifactLoadingMap[artifactId] ? (
+              <div style={{ display: 'flex', justifyContent: 'center', padding: '36px 0' }}>
+                <Spin />
+              </div>
+            ) : stageArtifactErrorMap[artifactId] ? (
+              <Alert
+                type="warning"
+                showIcon
+                message="阶段产物加载失败"
+                description={stageArtifactErrorMap[artifactId]}
+              />
+            ) : (
+              <Space direction="vertical" size={12} style={{ width: '100%' }}>
+                {artifact?.path ? (
+                  <Descriptions bordered size="small" column={1}>
+                    <Descriptions.Item label="路径">{artifact.path}</Descriptions.Item>
+                    <Descriptions.Item label="大小">{artifact.size_bytes} bytes</Descriptions.Item>
+                  </Descriptions>
+                ) : null}
+                {stageArtifactPreviewMap[artifactId] ? (
+                  renderArtifactPreviewContent(stageArtifactPreviewMap[artifactId])
+                ) : (
+                  <Alert
+                    type="info"
+                    showIcon
+                    message="点击展开后按需加载"
+                    description="当前只对已展开的阶段工件读取内容，避免一次性加载全部大文件。"
+                  />
+                )}
+              </Space>
+            )
+          }))}
+        />
+      </Card>
     )
   }
 
@@ -852,7 +1162,21 @@ const RunDetailPage: React.FC = () => {
           }
 
     return {
-      title: <span style={titleStyles}>{stage.stage_name}</span>,
+      title: (
+        <span
+          style={{
+            ...titleStyles,
+            display: 'inline-block',
+            maxWidth: '100%',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+            verticalAlign: 'middle',
+          }}
+        >
+          {stage.stage_name}
+        </span>
+      ),
       description: (
         <span
           style={{
@@ -865,26 +1189,50 @@ const RunDetailPage: React.FC = () => {
       ),
       status: stepsStatusMap[stage.status] || 'wait',
       icon: (
-        <span
-          style={{
-            width: 28,
-            height: 28,
-            borderRadius: 999,
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            fontSize: 12,
-            fontWeight: 700,
-            color: isCurrentPipelineStage ? '#fff' : palette.text,
-            background: isCurrentPipelineStage
-              ? 'linear-gradient(135deg, #fa8c16 0%, #fa541c 100%)'
-              : palette.bg,
-            border: `1px solid ${isCurrentPipelineStage ? '#fa8c16' : palette.border}`,
-            boxShadow: isCurrentPipelineStage ? '0 10px 18px rgba(250, 140, 22, 0.28)' : 'none'
-          }}
-        >
-          {index + 1}
-        </span>
+        <div style={{ position: 'relative', width: 34, height: 34 }}>
+          <span
+            style={{
+              width: 28,
+              height: 28,
+              borderRadius: 999,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: 12,
+              fontWeight: 700,
+              color: isCurrentPipelineStage ? '#fff' : palette.text,
+              background: isCurrentPipelineStage
+                ? 'linear-gradient(135deg, #fa8c16 0%, #fa541c 100%)'
+                : palette.bg,
+              border: `1px solid ${isCurrentPipelineStage ? '#fa8c16' : palette.border}`,
+              boxShadow: isCurrentPipelineStage ? '0 10px 18px rgba(250, 140, 22, 0.28)' : 'none'
+            }}
+          >
+            {index + 1}
+          </span>
+          <Tooltip title={renderStageGuideTooltip(stage)} placement="top">
+            <span
+              style={{
+                position: 'absolute',
+                right: 0,
+                top: -1,
+                width: 14,
+                height: 14,
+                borderRadius: 999,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'help',
+                color: '#fff',
+                background: isCurrentPipelineStage ? '#fa8c16' : '#1677ff',
+                border: '1px solid #fff',
+                boxShadow: '0 2px 6px rgba(0, 0, 0, 0.15)',
+              }}
+            >
+              <QuestionCircleOutlined style={{ fontSize: 9 }} />
+            </span>
+          </Tooltip>
+        </div>
       )
     }
   })
@@ -1035,6 +1383,38 @@ const RunDetailPage: React.FC = () => {
                         ) : null
                       }
                     >
+                      {getStageGuide(selectedStage.stage_id) ? (
+                        <Card
+                          size="small"
+                          style={{
+                            marginBottom: 16,
+                            borderRadius: 12,
+                            background: '#fafcff',
+                            border: '1px solid #d6e4ff',
+                          }}
+                          bodyStyle={{ padding: 14 }}
+                        >
+                          <Space direction="vertical" size={10} style={{ width: '100%' }}>
+                            <Space size={8} wrap>
+                              <Text strong>阶段说明</Text>
+                              <Tooltip title={renderStageGuideTooltip(selectedStage)} placement="topLeft">
+                                <QuestionCircleOutlined style={{ color: '#1677ff', cursor: 'help' }} />
+                              </Tooltip>
+                            </Space>
+                            <Descriptions column={1} size="small" bordered>
+                              <Descriptions.Item label="主要任务">
+                                {getStageGuide(selectedStage.stage_id)?.goal}
+                              </Descriptions.Item>
+                              <Descriptions.Item label="输入">
+                                {(getStageGuide(selectedStage.stage_id)?.inputs || []).join(' / ')}
+                              </Descriptions.Item>
+                              <Descriptions.Item label="输出">
+                                {(getStageGuide(selectedStage.stage_id)?.outputs || []).join(' / ')}
+                              </Descriptions.Item>
+                            </Descriptions>
+                          </Space>
+                        </Card>
+                      ) : null}
                       <Row gutter={[16, 16]}>
                         <Col xs={24} md={8}>
                           <Statistic title="进度" value={selectedStage.progress || 0} suffix="%" />
@@ -1072,6 +1452,12 @@ const RunDetailPage: React.FC = () => {
                         </Descriptions>
                       ) : null}
                     </Card>
+
+                    {renderStageArtifactPanel()}
+
+                    {selectedStage.stage_id === '04_knowledge_build' ? (
+                      <RunKnowledgeGraph runId={run.run_id} stageStatus={selectedStage.status} />
+                    ) : null}
 
                     <Card
                       title={
@@ -1311,22 +1697,7 @@ const RunDetailPage: React.FC = () => {
               <Descriptions.Item label="路径">{artifactPreview.path}</Descriptions.Item>
               <Descriptions.Item label="大小">{artifactPreview.size_bytes} bytes</Descriptions.Item>
             </Descriptions>
-            <pre
-              style={{
-                margin: 0,
-                padding: 16,
-                maxHeight: 520,
-                overflow: 'auto',
-                background: '#f7f8fa',
-                borderRadius: 8,
-                whiteSpace: 'pre-wrap',
-                wordBreak: 'break-word'
-              }}
-            >
-              {artifactPreview.content_type === 'text'
-                ? String(artifactPreview.content || '')
-                : JSON.stringify(artifactPreview.content, null, 2)}
-            </pre>
+            {renderArtifactPreviewContent(artifactPreview)}
           </Space>
         ) : (
           <Empty description="暂无可预览内容" />

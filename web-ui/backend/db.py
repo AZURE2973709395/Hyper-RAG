@@ -1,11 +1,30 @@
 from hyperdb import HypergraphDB
 import os
+from pathlib import Path
+
+EXPERIMENT_DATABASE_PREFIX = "experiment::"
 
 class DatabaseManager:
     """数据库管理器，支持多个数据库实例"""
     def __init__(self):
         self.databases = {}
-        self.cache_dir = "hyperrag_cache"
+        self.backend_dir = Path(__file__).resolve().parent
+        self.cache_dir = self.backend_dir / "hyperrag_cache"
+        self.experiment_runs_dir = self.backend_dir / "experiment_data" / "runs"
+
+    def _resolve_database_path(self, database_name):
+        """将数据库名解析为实际 hgdb 文件路径。"""
+        if not database_name:
+            return None
+
+        database_name = str(database_name).strip()
+        if database_name.startswith(EXPERIMENT_DATABASE_PREFIX):
+            run_id = database_name[len(EXPERIMENT_DATABASE_PREFIX):].strip()
+            if not run_id:
+                raise Exception("Experiment database run_id is empty")
+            return self.experiment_runs_dir / run_id / "hyperrag_workdir" / "hypergraph_chunk_entity_relation.hgdb"
+
+        return self.cache_dir / database_name / "hypergraph_chunk_entity_relation.hgdb"
         
     def get_database(self, database_name=None):
         """获取数据库实例"""
@@ -13,15 +32,15 @@ class DatabaseManager:
             return None
             
         # 构建完整的数据库文件路径
-        database_path = os.path.join(self.cache_dir, database_name, "hypergraph_chunk_entity_relation.hgdb")
+        database_path = self._resolve_database_path(database_name)
         
         # 检查数据库文件是否存在
-        if not os.path.exists(database_path):
+        if database_path is None or not database_path.exists():
             raise Exception(f"Database file '{database_path}' does not exist")
             
         # 如果数据库实例不存在，创建新实例
         if database_name not in self.databases:
-            self.databases[database_name] = HypergraphDB(storage_file=database_path)
+            self.databases[database_name] = HypergraphDB(storage_file=str(database_path))
             
         return self.databases[database_name]
     
@@ -30,14 +49,14 @@ class DatabaseManager:
         databases = []
         
         # 检查hyperrag_cache目录是否存在
-        if not os.path.exists(self.cache_dir):
+        if not self.cache_dir.exists():
             return databases
         
         try:
             for file in os.listdir(self.cache_dir):
-                file_path = os.path.join(self.cache_dir, file)
+                file_path = self.cache_dir / file
                
-                if os.path.isdir(file_path):
+                if file_path.is_dir():
                     databases.append(file)
         except OSError:
             # 如果无法读取目录，返回空列表

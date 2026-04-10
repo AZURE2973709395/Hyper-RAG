@@ -157,7 +157,7 @@ const RunsPage: React.FC = () => {
       question_stage: 2,
       question_target_count: 20,
       question_batch_size: 5,
-      answer_modes: ['hyper', 'naive'],
+      answer_modes: ['llm', 'naive', 'graph', 'hyper'],
       response_batch_size: 5,
       auto_continue: false,
       llm_profile_id: configDefaults?.default_llm_profile_id || undefined,
@@ -402,10 +402,11 @@ const RunsPage: React.FC = () => {
             <Select
               mode="multiple"
               options={[
-                { label: 'Hyper-RAG', value: 'hyper' },
-                { label: 'Hyper-RAG-Lite', value: 'hyper-lite' },
+                { label: 'LLM', value: 'llm' },
                 { label: 'Naive', value: 'naive' },
-                { label: 'LLM', value: 'llm' }
+                { label: 'Graph', value: 'graph' },
+                { label: 'Hyper-RAG', value: 'hyper' },
+                { label: 'Hyper-RAG-Lite', value: 'hyper-lite' }
               ]}
             />
           </Form.Item>
