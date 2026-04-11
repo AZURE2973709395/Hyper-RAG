@@ -34,6 +34,8 @@ def _write_json(file_path: Path, data: Any):
 
 
 class ExperimentStore:
+    SNAPSHOT_ARTIFACT_PREFIX = "snapshot__"
+
     TEMPLATE_DEFS = [
         {
             "template_id": "paper_reproduce",
@@ -333,6 +335,8 @@ class ExperimentStore:
                 "started_at": None,
                 "ended_at": None,
                 "config_snapshot": config_snapshot or {},
+                "result_snapshots": [],
+                "result_stage_profiles": {},
                 "summary": {
                     "total_stages": len(stage_defs),
                     "completed_stages": 0,
@@ -417,6 +421,8 @@ class ExperimentStore:
             return artifacts
         for artifact_path in sorted(artifacts_dir.iterdir()):
             if not artifact_path.is_file():
+                continue
+            if artifact_path.name.startswith(self.SNAPSHOT_ARTIFACT_PREFIX):
                 continue
             artifacts.append(
                 {

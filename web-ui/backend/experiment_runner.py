@@ -5,6 +5,7 @@ import logging
 import math
 import re
 import shutil
+import uuid
 from collections import Counter
 from copy import deepcopy
 from itertools import combinations
@@ -453,6 +454,50 @@ def _result_collection_stats(entries: List[Dict[str, Any]]) -> Dict[str, Any]:
 SUPPORT_MATCH_THRESHOLD = 0.35
 KEY_EVIDENCE_HIGH_MATCH_THRESHOLD = 0.75
 KEY_EVIDENCE_NDCG_K = 5
+KEY_EVIDENCE_RECALL_AT_KS = (2, 5)
+RESULT_SNAPSHOT_STAGE_IDS = (
+    "06_answer_generation",
+    "07_scoring_evaluation",
+    "08_selection_evaluation",
+    "09_result_summary",
+)
+RESULT_SNAPSHOT_ARTIFACT_PATTERNS = {
+    "06_answer_generation": re.compile(r"^06_responses_.+\.json$"),
+    "07_scoring_evaluation": re.compile(r"^07_scoring(?:_.+)?\.json$"),
+    "08_selection_evaluation": re.compile(r"^08_selection_(?:results|summary)\.json$"),
+    "09_result_summary": re.compile(r"^09_run_summary\.json$"),
+}
+RERANK_SIGNIFICANT_STOPWORDS = {
+    "a",
+    "an",
+    "and",
+    "are",
+    "as",
+    "at",
+    "be",
+    "by",
+    "for",
+    "from",
+    "how",
+    "in",
+    "is",
+    "it",
+    "of",
+    "on",
+    "or",
+    "that",
+    "the",
+    "to",
+    "was",
+    "what",
+    "when",
+    "where",
+    "which",
+    "who",
+    "whom",
+    "why",
+    "with",
+}
 
 
 def _normalize_tokens(text: Any) -> List[str]:
@@ -488,6 +533,119 @@ def _split_reference_segments(reference: Any) -> List[str]:
         return []
     parts = [part.strip() for part in re.split(r"\n\s*\n|\n", text) if part.strip()]
     return parts or [text]
+
+
+def _query_term_weights(tokens: List[str]) -> Dict[str, float]:
+    weights: Dict[str, float] = {}
+    for token in tokens:
+        if not token:
+            continue
+        weight = 1.0
+        if len(token) >= 8:
+            weight += 0.35
+        if token.isdigit():
+            weight += 0.15
+        weights[token] = max(weights.get(token, 0.0), weight)
+    return weights
+
+
+def _significant_terms(text: Any) -> List[str]:
+    return [
+        token
+        for token in _normalize_tokens(text)
+        if len(token) >= 2 and token not in RERANK_SIGNIFICANT_STOPWORDS
+    ]
+
+
+def _weighted_overlap_ratio(source_weights: Dict[str, float], candidate_tokens: List[str]) -> float:
+    if not source_weights:
+        return 0.0
+    candidate_set = set(candidate_tokens)
+    matched_weight = sum(weight for token, weight in source_weights.items() if token in candidate_set)
+    total_weight = sum(source_weights.values())
+    if total_weight <= 0:
+        return 0.0
+    return matched_weight / total_weight
+
+
+def _rank_signal_score(rank: Any, *, baseline: int = 10) -> float:
+    try:
+        rank_value = int(rank)
+    except (TypeError, ValueError):
+        return 0.0
+    if rank_value <= 0:
+        return 0.0
+    return max(0.0, 1.0 - (rank_value - 1) / max(baseline, 1))
+
+
+def _extract_query_components(query: Any) -> List[str]:
+    text = str(query or "").strip()
+    if not text:
+        return []
+    if "[[CQS]]" not in text:
+        parts = [part.strip() for part in re.split(r"\?\s+|\n+", text) if part.strip()]
+        return parts or [text]
+
+    parts = re.findall(r"\[\[CQS\]\]\s*\d+\s*\[\[CQE\]\]\s*(.*?)(?=(?:\[\[CQS\]\]\s*\d+\s*\[\[CQE\]\])|$)", text)
+    cleaned_parts = []
+    for part in parts:
+        cleaned = re.sub(r"\[\[(?:CQS|CQE|RQS|RQE)\]\]\s*\d*", " ", part)
+        cleaned = cleaned.replace("[SEP]", " ")
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        if cleaned:
+            cleaned_parts.append(cleaned)
+    return cleaned_parts or [re.sub(r"\s+", " ", text.replace("[SEP]", " ")).strip()]
+
+
+def _flatten_text_list(values: List[Any]) -> List[str]:
+    flattened: List[str] = []
+    for value in values:
+        if isinstance(value, (list, tuple, set)):
+            flattened.extend(_flatten_text_list(list(value)))
+        else:
+            text = str(value or "").strip()
+            if text:
+                flattened.append(text)
+    return flattened
+
+
+def _entity_evidence_corpus(entity: Dict[str, Any]) -> str:
+    return " ".join(
+        _flatten_text_list(
+            [
+                entity.get("entity_name"),
+                entity.get("entity_type"),
+                entity.get("description"),
+                entity.get("additional_properties"),
+            ]
+        )
+    )
+
+
+def _hyperedge_evidence_corpus(hyperedge: Dict[str, Any]) -> str:
+    return " ".join(
+        _flatten_text_list(
+            [
+                hyperedge.get("entity_set"),
+                hyperedge.get("description"),
+                hyperedge.get("keywords"),
+            ]
+        )
+    )
+
+
+def _text_unit_evidence_corpus(text_unit: Dict[str, Any]) -> str:
+    return " ".join(_flatten_text_list([text_unit.get("content")]))
+
+
+def _token_overlap_ratio(left_tokens: List[str], right_tokens: List[str]) -> float:
+    if not left_tokens or not right_tokens:
+        return 0.0
+    left_counter = Counter(left_tokens)
+    right_counter = Counter(right_tokens)
+    overlap = sum(min(left_counter[token], right_counter[token]) for token in left_counter)
+    denom = max(sum(left_counter.values()), sum(right_counter.values()), 1)
+    return overlap / denom
 
 
 def _extract_result_evidence(result: Any) -> Dict[str, Any]:
@@ -622,6 +780,8 @@ def _key_evidence_ranking_metrics(result: Any, reference: Any) -> Dict[str, floa
         return {
             "key_evidence_mrr": 0.0,
             "key_evidence_ndcg_at_5": 0.0,
+            "key_evidence_recall_at_2": 0.0,
+            "key_evidence_recall_at_5": 0.0,
         }
 
     relevance_scores = [
@@ -643,9 +803,20 @@ def _key_evidence_ranking_metrics(result: Any, reference: Any) -> Dict[str, floa
     dcg_at_k = _dcg_at_k(graded_relevances, KEY_EVIDENCE_NDCG_K)
     idcg_at_k = _dcg_at_k(ideal_relevances, KEY_EVIDENCE_NDCG_K)
     ndcg_at_k = dcg_at_k / idcg_at_k if idcg_at_k > 0 else 0.0
+    recall_at_k_metrics: Dict[str, float] = {}
+    for k in KEY_EVIDENCE_RECALL_AT_KS:
+        top_k_texts = text_contents[:k]
+        covered_segment_count = 0
+        for segment in reference_segments:
+            best_match = _best_match_score(segment, top_k_texts)
+            if best_match >= SUPPORT_MATCH_THRESHOLD:
+                covered_segment_count += 1
+        recall_at_k = covered_segment_count / max(len(reference_segments), 1)
+        recall_at_k_metrics[f"key_evidence_recall_at_{k}"] = round(100 * recall_at_k, 2)
     return {
         "key_evidence_mrr": round(100 * reciprocal_rank, 2),
         "key_evidence_ndcg_at_5": round(100 * ndcg_at_k, 2),
+        **recall_at_k_metrics,
     }
 
 
@@ -822,6 +993,16 @@ class ExperimentRunner:
                     "max_token_for_relation_context": 1600,
                     "only_need_context": False,
                     "response_type": "Multiple Paragraphs",
+                    "rerank_enabled": False,
+                    "rerank_top_entities": 20,
+                    "rerank_top_hyperedges": 12,
+                    "rerank_top_text_units": 8,
+                    "rerank_question_match_weight": 0.4,
+                    "rerank_hop_coverage_weight": 0.25,
+                    "rerank_constraint_weight": 0.2,
+                    "rerank_graph_weight": 0.1,
+                    "rerank_redundancy_penalty": 0.1,
+                    "rerank_redundancy_threshold": 0.8,
                 },
                 "prompt_bundle": {},
                 "source_binding": {},
@@ -1118,6 +1299,8 @@ class ExperimentRunner:
         else:
             run["config_snapshot"] = effective_snapshot
         self._persist_run_configuration_artifacts(run)
+        run = self.store.get_run(run_id) or run
+        run = self._backfill_result_stage_profiles(run)
         return self.store.get_run(run_id) or run
 
     def _stage_config_edit_scope(self, run: Dict[str, Any], stage: Dict[str, Any]) -> Dict[str, Any]:
@@ -1146,6 +1329,17 @@ class ExperimentRunner:
                     "scope": "limited",
                     "lock_reason": "当前阶段已开始，仅允许调整后续批次使用的模型与检索参数",
                 }
+        if stage_status in {"SUCCESS", "FAILED"} and stage_id in {
+            "05_question_generation",
+            "06_answer_generation",
+            "07_scoring_evaluation",
+            "08_selection_evaluation",
+        }:
+            return {
+                "editable": True,
+                "scope": "limited",
+                "lock_reason": "当前阶段已完成，可先修改 Prompt / 模型等参数，再从该阶段重跑；旧结果会在重跑前归档为快照",
+            }
         return {
             "editable": False,
             "scope": "locked",
@@ -1447,6 +1641,461 @@ class ExperimentRunner:
         modes = [str(item).strip() for item in params.get("answer_modes", []) if str(item).strip()]
         return modes or ["hyper"]
 
+    def _answer_rerank_config(self, run: Dict[str, Any]) -> Dict[str, Any]:
+        query_config = (self._stage_config(run, "06_answer_generation").get("query") or {})
+        return {
+            "enabled": _coerce_bool(query_config.get("rerank_enabled"), default=False),
+            "top_entities": _coerce_int(query_config.get("rerank_top_entities"), default=20, minimum=1),
+            "top_hyperedges": _coerce_int(query_config.get("rerank_top_hyperedges"), default=12, minimum=1),
+            "top_text_units": _coerce_int(query_config.get("rerank_top_text_units"), default=8, minimum=1),
+            "question_match_weight": max(float(query_config.get("rerank_question_match_weight") or 0.4), 0.0),
+            "hop_coverage_weight": max(float(query_config.get("rerank_hop_coverage_weight") or 0.25), 0.0),
+            "constraint_weight": max(float(query_config.get("rerank_constraint_weight") or 0.2), 0.0),
+            "graph_weight": max(float(query_config.get("rerank_graph_weight") or 0.1), 0.0),
+            "redundancy_penalty": max(float(query_config.get("rerank_redundancy_penalty") or 0.1), 0.0),
+            "redundancy_threshold": min(
+                max(float(query_config.get("rerank_redundancy_threshold") or 0.8), 0.0),
+                1.0,
+            ),
+            "apply_modes": {"graph", "hyper", "hyper-lite"},
+        }
+
+    def _build_query_rerank_features(self, query: str) -> Dict[str, Any]:
+        components = _extract_query_components(query)
+        component_terms = [terms for terms in (_significant_terms(component) for component in components) if terms]
+        full_terms = _significant_terms(" ".join(components) if components else query)
+        return {
+            "components": components,
+            "component_terms": component_terms,
+            "query_terms": full_terms,
+            "query_weights": _query_term_weights(full_terms),
+            "component_weights": [_query_term_weights(terms) for terms in component_terms],
+        }
+
+    def _component_coverage_score(self, candidate_tokens: List[str], component_weights: List[Dict[str, float]]) -> float:
+        if not component_weights:
+            return 0.0
+        coverage_scores = [
+            _weighted_overlap_ratio(component_weight, candidate_tokens)
+            for component_weight in component_weights
+        ]
+        return sum(coverage_scores) / max(len(coverage_scores), 1)
+
+    def _constraint_alignment_score(
+        self,
+        candidate_tokens: List[str],
+        component_weights: List[Dict[str, float]],
+    ) -> float:
+        if not component_weights:
+            return 0.0
+        aligned_count = 0
+        strong_count = 0
+        for component_weight in component_weights:
+            ratio = _weighted_overlap_ratio(component_weight, candidate_tokens)
+            if ratio > 0:
+                aligned_count += 1
+            if ratio >= 0.5:
+                strong_count += 1
+        component_count = max(len(component_weights), 1)
+        return min(1.0, (aligned_count / component_count) * 0.5 + (strong_count / component_count) * 0.5)
+
+    def _base_rerank_score(
+        self,
+        candidate_tokens: List[str],
+        *,
+        query_features: Dict[str, Any],
+        rank_bonus: float,
+        config: Dict[str, Any],
+        name_bonus: float = 0.0,
+        structure_bonus: float = 0.0,
+    ) -> Dict[str, float]:
+        question_match = _weighted_overlap_ratio(query_features["query_weights"], candidate_tokens)
+        hop_coverage = self._component_coverage_score(candidate_tokens, query_features["component_weights"])
+        constraint_score = self._constraint_alignment_score(candidate_tokens, query_features["component_weights"])
+        base_score = (
+            config["question_match_weight"] * question_match
+            + config["hop_coverage_weight"] * hop_coverage
+            + config["constraint_weight"] * constraint_score
+            + 0.05 * rank_bonus
+            + 0.05 * name_bonus
+            + 0.05 * structure_bonus
+        )
+        return {
+            "question_match": round(question_match, 4),
+            "hop_coverage": round(hop_coverage, 4),
+            "constraint_alignment": round(constraint_score, 4),
+            "rank_bonus": round(rank_bonus, 4),
+            "name_bonus": round(name_bonus, 4),
+            "structure_bonus": round(structure_bonus, 4),
+            "base_score": round(base_score, 4),
+        }
+
+    def _apply_answer_rerank(
+        self,
+        run: Dict[str, Any],
+        *,
+        mode: str,
+        query: str,
+        result: Any,
+    ) -> Any:
+        config = self._answer_rerank_config(run)
+        if not config["enabled"] or mode not in config["apply_modes"] or not isinstance(result, dict):
+            return result
+
+        entities = list(result.get("entities") or [])
+        hyperedges = list(result.get("hyperedges") or [])
+        text_units = list(result.get("text_units") or [])
+        if not (entities or hyperedges or text_units):
+            return result
+
+        query_features = self._build_query_rerank_features(query)
+
+        scored_entities: List[Dict[str, Any]] = []
+        for entity in entities:
+            corpus = _entity_evidence_corpus(entity)
+            candidate_tokens = _significant_terms(corpus)
+            name_bonus = _weighted_overlap_ratio(
+                query_features["query_weights"],
+                _significant_terms(entity.get("entity_name")),
+            )
+            score_parts = self._base_rerank_score(
+                candidate_tokens,
+                query_features=query_features,
+                rank_bonus=_rank_signal_score(entity.get("rank")),
+                config=config,
+                name_bonus=name_bonus,
+            )
+            scored_entities.append(
+                {
+                    "item": entity,
+                    "corpus": corpus,
+                    "tokens": candidate_tokens,
+                    "score_parts": score_parts,
+                }
+            )
+
+        focus_entity_names = [
+            str(item["item"].get("entity_name") or "").strip()
+            for item in sorted(scored_entities, key=lambda current: current["score_parts"]["base_score"], reverse=True)[:8]
+            if str(item["item"].get("entity_name") or "").strip()
+        ]
+        focus_entity_terms = _query_term_weights(_significant_terms(" ".join(focus_entity_names)))
+
+        scored_hyperedges: List[Dict[str, Any]] = []
+        for hyperedge in hyperedges:
+            corpus = _hyperedge_evidence_corpus(hyperedge)
+            candidate_tokens = _significant_terms(corpus)
+            entity_set_tokens = _significant_terms(" ".join(_flatten_text_list([hyperedge.get("entity_set")])))
+            graph_bonus = _weighted_overlap_ratio(focus_entity_terms, entity_set_tokens)
+            structure_bonus = min(float(hyperedge.get("weight") or 0) / 10.0, 1.0)
+            score_parts = self._base_rerank_score(
+                candidate_tokens,
+                query_features=query_features,
+                rank_bonus=_rank_signal_score(hyperedge.get("rank")),
+                config=config,
+                name_bonus=_weighted_overlap_ratio(query_features["query_weights"], entity_set_tokens),
+                structure_bonus=structure_bonus,
+            )
+            score_parts["graph_alignment"] = round(graph_bonus, 4)
+            score_parts["final_score"] = round(
+                score_parts["base_score"] + config["graph_weight"] * graph_bonus,
+                4,
+            )
+            scored_hyperedges.append(
+                {
+                    "item": hyperedge,
+                    "corpus": corpus,
+                    "tokens": candidate_tokens,
+                    "score_parts": score_parts,
+                }
+            )
+
+        focus_hyperedge_terms = _query_term_weights(
+            _significant_terms(
+                " ".join(
+                    _hyperedge_evidence_corpus(item["item"])
+                    for item in sorted(scored_hyperedges, key=lambda current: current["score_parts"]["final_score"], reverse=True)[:6]
+                )
+            )
+        )
+
+        scored_text_units: List[Dict[str, Any]] = []
+        for text_unit in text_units:
+            corpus = _text_unit_evidence_corpus(text_unit)
+            candidate_tokens = _significant_terms(corpus)
+            entity_alignment = _weighted_overlap_ratio(focus_entity_terms, candidate_tokens)
+            hyperedge_alignment = _weighted_overlap_ratio(focus_hyperedge_terms, candidate_tokens)
+            graph_bonus = max(entity_alignment, hyperedge_alignment)
+            score_parts = self._base_rerank_score(
+                candidate_tokens,
+                query_features=query_features,
+                rank_bonus=_rank_signal_score(text_unit.get("rank") or text_unit.get("id")),
+                config=config,
+            )
+            score_parts["graph_alignment"] = round(graph_bonus, 4)
+            score_parts["final_score"] = round(
+                score_parts["base_score"] + config["graph_weight"] * graph_bonus,
+                4,
+            )
+            scored_text_units.append(
+                {
+                    "item": text_unit,
+                    "corpus": corpus,
+                    "tokens": candidate_tokens,
+                    "score_parts": score_parts,
+                }
+            )
+
+        for scored_entity in scored_entities:
+            graph_bonus = max(
+                _weighted_overlap_ratio(focus_hyperedge_terms, scored_entity["tokens"]),
+                _weighted_overlap_ratio(focus_entity_terms, scored_entity["tokens"]),
+            )
+            scored_entity["score_parts"]["graph_alignment"] = round(graph_bonus, 4)
+            scored_entity["score_parts"]["final_score"] = round(
+                scored_entity["score_parts"]["base_score"] + config["graph_weight"] * graph_bonus,
+                4,
+            )
+
+        def _sort_by_final_score(scored_items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+            return sorted(
+                scored_items,
+                key=lambda current: (
+                    current["score_parts"].get("final_score", current["score_parts"]["base_score"]),
+                    current["score_parts"]["question_match"],
+                    current["score_parts"]["hop_coverage"],
+                ),
+                reverse=True,
+            )
+
+        ranked_entities = _sort_by_final_score(scored_entities)[: config["top_entities"]]
+        ranked_hyperedges = _sort_by_final_score(scored_hyperedges)[: config["top_hyperedges"]]
+        ordered_text_units = _sort_by_final_score(scored_text_units)
+        selected_text_units: List[Dict[str, Any]] = []
+        selected_text_tokens: List[List[str]] = []
+        for scored_text_unit in ordered_text_units:
+            redundancy = max(
+                (_token_overlap_ratio(scored_text_unit["tokens"], existing_tokens) for existing_tokens in selected_text_tokens),
+                default=0.0,
+            )
+            adjusted_final_score = scored_text_unit["score_parts"]["final_score"] - config["redundancy_penalty"] * redundancy
+            scored_text_unit["score_parts"]["redundancy_penalty"] = round(redundancy, 4)
+            scored_text_unit["score_parts"]["adjusted_final_score"] = round(adjusted_final_score, 4)
+            if redundancy >= config["redundancy_threshold"]:
+                continue
+            selected_text_units.append(scored_text_unit)
+            selected_text_tokens.append(scored_text_unit["tokens"])
+            if len(selected_text_units) >= config["top_text_units"]:
+                break
+        if not selected_text_units:
+            selected_text_units = ordered_text_units[: config["top_text_units"]]
+
+        reranked_result = deepcopy(result)
+        reranked_result["entities"] = [deepcopy(item["item"]) for item in ranked_entities]
+        reranked_result["hyperedges"] = [deepcopy(item["item"]) for item in ranked_hyperedges]
+        reranked_result["text_units"] = [deepcopy(item["item"]) for item in selected_text_units]
+        reranked_result["rerank_metadata"] = {
+            "enabled": True,
+            "mode": mode,
+            "query_components": query_features["components"],
+            "before_counts": {
+                "entities": len(entities),
+                "hyperedges": len(hyperedges),
+                "text_units": len(text_units),
+            },
+            "after_counts": {
+                "entities": len(reranked_result["entities"]),
+                "hyperedges": len(reranked_result["hyperedges"]),
+                "text_units": len(reranked_result["text_units"]),
+            },
+            "top_entity_scores": [
+                {
+                    "entity_name": str(item["item"].get("entity_name") or ""),
+                    **item["score_parts"],
+                }
+                for item in ranked_entities[:5]
+            ],
+            "top_hyperedge_scores": [
+                {
+                    "entity_set": list(item["item"].get("entity_set") or []),
+                    **item["score_parts"],
+                }
+                for item in ranked_hyperedges[:5]
+            ],
+            "top_text_unit_scores": [
+                {
+                    "content_preview": _context_preview(item["item"].get("content") or "", limit=160),
+                    **item["score_parts"],
+                }
+                for item in selected_text_units[:5]
+            ],
+            "config": {
+                key: value
+                for key, value in config.items()
+                if key != "apply_modes"
+            },
+        }
+        return reranked_result
+
+    def _snapshot_artifact_name(self, snapshot_id: str, artifact_name: str) -> str:
+        return f"{ExperimentStore.SNAPSHOT_ARTIFACT_PREFIX}{snapshot_id}__{artifact_name}"
+
+    def _should_archive_result_artifact(self, stage_id: str, artifact_id: str) -> bool:
+        pattern = RESULT_SNAPSHOT_ARTIFACT_PATTERNS.get(stage_id)
+        return bool(pattern and pattern.match(str(artifact_id or "")))
+
+    def _stage_has_archivable_result_artifacts(self, run: Dict[str, Any], stage_id: str) -> bool:
+        stage = next((item for item in run.get("stages", []) if item.get("stage_id") == stage_id), None)
+        if not stage:
+            return False
+        return any(
+            self._should_archive_result_artifact(stage_id, artifact_id)
+            and self._stage_artifact_path(run, artifact_id).exists()
+            for artifact_id in (stage.get("artifact_ids") or [])
+        )
+
+    def _build_result_stage_profile(
+        self,
+        run: Dict[str, Any],
+        stage_id: str,
+        *,
+        profile_source: str,
+        captured_at: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        profile = {
+            "stage_id": stage_id,
+            "stage_name": next(
+                (item.get("stage_name") for item in run.get("stages", []) if item.get("stage_id") == stage_id),
+                stage_id,
+            ),
+            "captured_at": captured_at or _now_iso(),
+            "profile_source": profile_source,
+            "params": deepcopy((self._stage_config(run, stage_id).get("params") or {})),
+        }
+
+        if stage_id in {"06_answer_generation", "07_scoring_evaluation", "08_selection_evaluation"}:
+            profile["model"] = deepcopy(self._stage_model_config(run, stage_id))
+        if stage_id == "06_answer_generation":
+            profile["query"] = deepcopy((self._stage_config(run, stage_id).get("query") or {}))
+            profile["answer_modes"] = self._answer_modes(run)
+        if stage_id in {"07_scoring_evaluation", "08_selection_evaluation"}:
+            prompt_template = str(self._stage_config(run, stage_id).get("prompt_template") or "").strip()
+            if prompt_template:
+                profile["prompt_template"] = prompt_template
+        return profile
+
+    def _persist_result_stage_profile(
+        self,
+        run_id: str,
+        stage_id: str,
+        *,
+        profile_source: str = "executed_stage",
+    ):
+        run = self.store.get_run(run_id)
+        if run is None:
+            return
+        profiles = deepcopy(run.get("result_stage_profiles") or {})
+        profiles[stage_id] = self._build_result_stage_profile(run, stage_id, profile_source=profile_source)
+        self.store.update_run(run_id, {"result_stage_profiles": profiles})
+
+    def _backfill_result_stage_profiles(self, run: Dict[str, Any]) -> Dict[str, Any]:
+        profiles = deepcopy(run.get("result_stage_profiles") or {})
+        changed = False
+        for stage_id in RESULT_SNAPSHOT_STAGE_IDS:
+            if stage_id in profiles:
+                continue
+            stage = next((item for item in run.get("stages", []) if item.get("stage_id") == stage_id), None)
+            if not stage or stage.get("status") != "SUCCESS":
+                continue
+            if not self._stage_has_archivable_result_artifacts(run, stage_id):
+                continue
+            profiles[stage_id] = self._build_result_stage_profile(
+                run,
+                stage_id,
+                profile_source="config_backfill",
+            )
+            changed = True
+        if not changed:
+            return run
+        self.store.update_run(run["run_id"], {"result_stage_profiles": profiles})
+        return self.store.get_run(run["run_id"]) or run
+
+    def _archive_existing_result_snapshot(
+        self,
+        run: Dict[str, Any],
+        *,
+        from_stage_id: str,
+        reason: str,
+    ) -> Optional[Dict[str, Any]]:
+        snapshot_stage_ids = [stage_id for stage_id in RESULT_SNAPSHOT_STAGE_IDS if stage_id >= from_stage_id]
+        if not snapshot_stage_ids:
+            return None
+
+        stages_by_id = {
+            stage.get("stage_id"): stage
+            for stage in run.get("stages", [])
+            if stage.get("stage_id") in snapshot_stage_ids
+        }
+        snapshot_id = f"snapshot_{datetime.now().strftime('%Y%m%d%H%M%S')}_{uuid.uuid4().hex[:6]}"
+        archived_artifacts: List[Dict[str, Any]] = []
+        artifacts_dir = Path(run["paths"]["artifacts"])
+
+        for stage_id in snapshot_stage_ids:
+            stage = stages_by_id.get(stage_id) or {}
+            for artifact_id in stage.get("artifact_ids", []) or []:
+                if not self._should_archive_result_artifact(stage_id, artifact_id):
+                    continue
+                source_path = self._stage_artifact_path(run, artifact_id)
+                if not source_path.exists() or not source_path.is_file():
+                    continue
+                snapshot_artifact_id = self._snapshot_artifact_name(snapshot_id, artifact_id)
+                target_path = artifacts_dir / snapshot_artifact_id
+                shutil.copy2(source_path, target_path)
+                archived_artifacts.append(
+                    {
+                        "stage_id": stage_id,
+                        "artifact_id": artifact_id,
+                        "snapshot_artifact_id": snapshot_artifact_id,
+                        "size_bytes": target_path.stat().st_size,
+                    }
+                )
+
+        if not archived_artifacts:
+            return None
+
+        current_profiles = deepcopy(run.get("result_stage_profiles") or {})
+        stage_profiles = {
+            stage_id: deepcopy(current_profiles.get(stage_id))
+            or self._build_result_stage_profile(run, stage_id, profile_source="current_config_fallback")
+            for stage_id in snapshot_stage_ids
+            if current_profiles.get(stage_id) or self._stage_has_archivable_result_artifacts(run, stage_id)
+        }
+
+        scoring_summary = _read_json(self._stage_artifact_path(run, "07_scoring_summary.json"), default=None)
+        selection_summary = _read_json(self._stage_artifact_path(run, "08_selection_summary.json"), default=None)
+        run_summary = _read_json(self._stage_artifact_path(run, "09_run_summary.json"), default=None)
+
+        snapshot_payload = {
+            "snapshot_id": snapshot_id,
+            "created_at": _now_iso(),
+            "archived_from_stage": from_stage_id,
+            "reason": reason,
+            "artifact_count": len(archived_artifacts),
+            "artifacts": archived_artifacts,
+            "stage_profiles": stage_profiles,
+            "answer_generation_profile": deepcopy(stage_profiles.get("06_answer_generation")),
+            "scoring_evaluation_profile": deepcopy(stage_profiles.get("07_scoring_evaluation")),
+            "selection_evaluation_profile": deepcopy(stage_profiles.get("08_selection_evaluation")),
+            "scoring_summary": scoring_summary,
+            "selection_summary": selection_summary,
+            "run_summary": run_summary,
+        }
+
+        snapshots = list(run.get("result_snapshots") or [])
+        snapshots.insert(0, snapshot_payload)
+        self.store.update_run(run["run_id"], {"result_snapshots": snapshots})
+        return snapshot_payload
+
     def _merge_stage_llm_kwargs(self, model_config: Dict[str, Any], override: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         merged = dict(override or {})
         merged.setdefault("model_name", model_config.get("model_name"))
@@ -1671,7 +2320,38 @@ class ExperimentRunner:
         if run is None:
             return
 
+        snapshot_payload = self._archive_existing_result_snapshot(
+            run,
+            from_stage_id=from_stage_id,
+            reason=reason,
+        )
+        if snapshot_payload is not None:
+            self.store.append_run_log(
+                run_id,
+                (
+                    f"Archived prior result snapshot before reset: "
+                    f"{snapshot_payload['snapshot_id']} ({snapshot_payload['artifact_count']} artifacts)"
+                ),
+                level="INFO",
+                stage_id=from_stage_id,
+                extra={
+                    "snapshot_id": snapshot_payload["snapshot_id"],
+                    "artifact_count": snapshot_payload["artifact_count"],
+                },
+            )
+            self._backend_log(
+                logging.INFO,
+                (
+                    f"Archived prior result snapshot before reset: "
+                    f"snapshot_id={snapshot_payload['snapshot_id']} "
+                    f"artifact_count={snapshot_payload['artifact_count']}"
+                ),
+                run_id=run_id,
+                stage_id=from_stage_id,
+            )
+
         reset_started = False
+        result_stage_profiles = deepcopy(run.get("result_stage_profiles") or {})
         for stage in run.get("stages", []):
             if stage["stage_id"] == from_stage_id:
                 reset_started = True
@@ -1703,6 +2383,8 @@ class ExperimentRunner:
                     "checkpoint_path": None,
                 },
             )
+            if stage["stage_id"] in result_stage_profiles:
+                result_stage_profiles.pop(stage["stage_id"], None)
 
         if not reset_started:
             raise ValueError(f"Stage '{from_stage_id}' does not exist in run '{run_id}'")
@@ -1717,6 +2399,7 @@ class ExperimentRunner:
                 stage_id=from_stage_id,
             )
 
+        self.store.update_run(run_id, {"result_stage_profiles": result_stage_profiles})
         self.store.update_run(
             run_id,
             {
@@ -2170,6 +2853,7 @@ class ExperimentRunner:
             run_id=run["run_id"],
             stage_id=stage["stage_id"],
         )
+        self._persist_result_stage_profile(run["run_id"], stage["stage_id"])
         return False
 
     async def _execute_batched_stage(
@@ -2199,6 +2883,8 @@ class ExperimentRunner:
                     "progress": 100,
                 },
             )
+            if stage_id in RESULT_SNAPSHOT_STAGE_IDS:
+                self._persist_result_stage_profile(run["run_id"], stage_id)
             return False
 
         mode = self._get_mode(run["run_id"])
@@ -2268,6 +2954,8 @@ class ExperimentRunner:
                 run_id=run["run_id"],
                 stage_id=stage_id,
             )
+            if stage_id in RESULT_SNAPSHOT_STAGE_IDS:
+                self._persist_result_stage_profile(run["run_id"], stage_id)
             if mode in {"single_batch", "continue_all"}:
                 next_stage = next(
                     (
@@ -3099,6 +3787,8 @@ class ExperimentRunner:
                 minimal_support_set_hit_rate_sum = 0.0
                 key_evidence_mrr_sum = 0.0
                 key_evidence_ndcg_at_5_sum = 0.0
+                key_evidence_recall_at_2_sum = 0.0
+                key_evidence_recall_at_5_sum = 0.0
                 evaluated_count = 0
                 entity_hit_count = 0
                 relation_hit_count = 0
@@ -3150,6 +3840,8 @@ class ExperimentRunner:
                     )
                     key_evidence_mrr_sum += key_evidence_metrics["key_evidence_mrr"] / 100
                     key_evidence_ndcg_at_5_sum += key_evidence_metrics["key_evidence_ndcg_at_5"] / 100
+                    key_evidence_recall_at_2_sum += key_evidence_metrics["key_evidence_recall_at_2"] / 100
+                    key_evidence_recall_at_5_sum += key_evidence_metrics["key_evidence_recall_at_5"] / 100
                     support_metrics = _response_evidence_support_metrics(
                         response_entry.get("result"),
                         answers,
@@ -3211,6 +3903,18 @@ class ExperimentRunner:
                     else 0.0,
                     "key_evidence_ndcg_at_5": round(
                         100 * key_evidence_ndcg_at_5_sum / max(evaluated_count, 1),
+                        2,
+                    )
+                    if evaluated_count
+                    else 0.0,
+                    "key_evidence_recall_at_2": round(
+                        100 * key_evidence_recall_at_2_sum / max(evaluated_count, 1),
+                        2,
+                    )
+                    if evaluated_count
+                    else 0.0,
+                    "key_evidence_recall_at_5": round(
+                        100 * key_evidence_recall_at_5_sum / max(evaluated_count, 1),
                         2,
                     )
                     if evaluated_count
@@ -3762,6 +4466,11 @@ class ExperimentRunner:
     async def _finalize_step6(self, run: Dict[str, Any], stage: Dict[str, Any]):
         run_state = self.store.get_run(run["run_id"]) or run
         stages = run_state.get("stages", [])
+        result_stage_profiles = deepcopy(run_state.get("result_stage_profiles") or {})
+        result_stage_profiles.setdefault(
+            "09_result_summary",
+            self._build_result_stage_profile(run_state, "09_result_summary", profile_source="executed_stage"),
+        )
         scoring_summary = _read_json(self._stage_artifact_path(run, "07_scoring_summary.json"), default={})
         selection_summary = _read_json(self._stage_artifact_path(run, "08_selection_summary.json"), default={})
         total_duration_ms = sum(stage_item.get("duration_ms", 0) for stage_item in stages)
@@ -3798,6 +4507,7 @@ class ExperimentRunner:
             },
             "scoring_summary": scoring_summary,
             "selection_summary": selection_summary,
+            "result_stage_profiles": result_stage_profiles,
         }
         summary_path = self._stage_artifact_path(run, "09_run_summary.json")
         _write_json(summary_path, summary)

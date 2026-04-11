@@ -4,6 +4,7 @@ import {
   Alert,
   Card,
   Col,
+  Descriptions,
   Empty,
   InputNumber,
   Progress,
@@ -19,6 +20,8 @@ import {
 } from 'antd'
 import {
   ExperimentRunArtifact,
+  ExperimentResultSnapshot,
+  ExperimentResultStageProfile,
   ExperimentRunSummary,
   ExperimentScoringSummary,
   ExperimentSelectionSummary,
@@ -82,6 +85,23 @@ function getModeColor(index: number) {
 
 function getCriterionLabel(criterion: string) {
   return CRITERIA_LABEL_MAP[criterion] || criterion
+}
+
+function getProfileModelLabel(profile?: ExperimentResultStageProfile | null) {
+  return profile?.model?.model_name || '-'
+}
+
+function getProfilePromptLabel(profile?: ExperimentResultStageProfile | null) {
+  if (!profile?.prompt_template) {
+    return '-'
+  }
+  return `${profile.prompt_template.length} chars`
+}
+
+function getSnapshotDisplayLabel(snapshot: ExperimentResultSnapshot) {
+  const answerModel = getProfileModelLabel(snapshot.answer_generation_profile)
+  const scoringModel = getProfileModelLabel(snapshot.scoring_evaluation_profile)
+  return `${snapshot.created_at || snapshot.snapshot_id} | 答案:${answerModel} / 评测:${scoringModel}`
 }
 
 type MetricHelpConfig = {
@@ -200,6 +220,16 @@ const DIAGNOSTIC_METRIC_HELP: Record<string, MetricHelpConfig> = {
     label: '关键证据 MRR',
     formula: 'MRR = 平均(1 / 首个关键证据排名) × 100%',
     description: '衡量首个关键证据是否排在前面，越高说明排序越利于 LLM 直接利用。',
+  },
+  key_evidence_recall_at_2: {
+    label: 'R@2',
+    formula: 'R@2 = 前 2 个检索结果命中的支撑片段数 / 支撑片段总数 × 100%',
+    description: '衡量只看前 2 个检索文本块时，系统已经召回了多少参考支撑证据。',
+  },
+  key_evidence_recall_at_5: {
+    label: 'R@5',
+    formula: 'R@5 = 前 5 个检索结果命中的支撑片段数 / 支撑片段总数 × 100%',
+    description: '衡量只看前 5 个检索文本块时，系统已经召回了多少参考支撑证据。',
   },
   key_evidence_ndcg_at_5: {
     label: '关键证据 nDCG@5',
@@ -641,6 +671,8 @@ const PAPER_CORE_FIELDS: MetricTableField[] = [
   { key: 'minimal_support_set_coverage', source: 'automatic', width: 132 },
   { key: 'minimal_support_set_hit_rate', source: 'automatic', width: 132 },
   { key: 'key_evidence_mrr', source: 'automatic', width: 128 },
+  { key: 'key_evidence_recall_at_2', source: 'automatic', width: 96 },
+  { key: 'key_evidence_recall_at_5', source: 'automatic', width: 96 },
   { key: 'key_evidence_ndcg_at_5', source: 'automatic', width: 146 },
 ]
 
@@ -1042,6 +1074,8 @@ type ExperimentInsightsPanelsProps = {
   scoringSummary?: ExperimentScoringSummary | null
   selectionSummary?: ExperimentSelectionSummary | null
   runSummary?: ExperimentRunSummary | null
+  resultSnapshots?: ExperimentResultSnapshot[]
+  currentStageProfiles?: Record<string, ExperimentResultStageProfile>
 }
 
 export const ExperimentInsightsPanels: React.FC<ExperimentInsightsPanelsProps> = ({
@@ -1049,11 +1083,22 @@ export const ExperimentInsightsPanels: React.FC<ExperimentInsightsPanelsProps> =
   scoringSummary,
   selectionSummary,
   runSummary,
+  resultSnapshots,
+  currentStageProfiles,
 }) => {
   const [lowScoreModeFilter, setLowScoreModeFilter] = useState<string>('ALL')
   const [lowScoreThreshold, setLowScoreThreshold] = useState<number>(100)
+  const [selectedSnapshotId, setSelectedSnapshotId] = useState<string>()
   const mergedScoringSummary = scoringSummary || runSummary?.scoring_summary || null
   const mergedSelectionSummary = selectionSummary || runSummary?.selection_summary || null
+  const mergedCurrentStageProfiles = currentStageProfiles || runSummary?.result_stage_profiles || {}
+  const availableSnapshots = resultSnapshots || []
+  const effectiveSnapshotId =
+    selectedSnapshotId && availableSnapshots.some(snapshot => snapshot.snapshot_id === selectedSnapshotId)
+      ? selectedSnapshotId
+      : availableSnapshots[0]?.snapshot_id
+  const selectedSnapshot =
+    availableSnapshots.find(snapshot => snapshot.snapshot_id === effectiveSnapshotId) || null
 
   const scoringCriteria = useMemo(() => {
     const criteria = new Set<string>()
@@ -1094,6 +1139,56 @@ export const ExperimentInsightsPanels: React.FC<ExperimentInsightsPanelsProps> =
       ),
     [scoringRows]
   )
+
+  const snapshotComparisonRows = useMemo(() => {
+    const snapshotScoringSummary = selectedSnapshot?.scoring_summary
+    if (!mergedScoringSummary && !snapshotScoringSummary) {
+      return []
+    }
+    const modeSet = new Set<string>([
+      ...Object.keys(mergedScoringSummary?.by_mode || {}),
+      ...Object.keys(snapshotScoringSummary?.by_mode || {}),
+    ])
+    return Array.from(modeSet)
+      .sort()
+      .map(mode => {
+        const currentMode = mergedScoringSummary?.by_mode?.[mode]
+        const snapshotMode = snapshotScoringSummary?.by_mode?.[mode]
+        const currentTokenF1 = Number(
+          currentMode?.automatic_metrics?.token_f1 ||
+            mergedScoringSummary?.automatic_metrics?.by_mode?.[mode]?.token_f1 ||
+            0
+        )
+        const snapshotTokenF1 = Number(
+          snapshotMode?.automatic_metrics?.token_f1 ||
+            snapshotScoringSummary?.automatic_metrics?.by_mode?.[mode]?.token_f1 ||
+            0
+        )
+        const currentSupportHit = Number(
+          currentMode?.automatic_metrics?.minimal_support_set_hit_rate ||
+            mergedScoringSummary?.automatic_metrics?.by_mode?.[mode]?.minimal_support_set_hit_rate ||
+            0
+        )
+        const snapshotSupportHit = Number(
+          snapshotMode?.automatic_metrics?.minimal_support_set_hit_rate ||
+            snapshotScoringSummary?.automatic_metrics?.by_mode?.[mode]?.minimal_support_set_hit_rate ||
+            0
+        )
+        return {
+          key: mode,
+          mode,
+          currentAverageScore: Number(currentMode?.average_score || 0),
+          snapshotAverageScore: Number(snapshotMode?.average_score || 0),
+          averageScoreDelta: Number(currentMode?.average_score || 0) - Number(snapshotMode?.average_score || 0),
+          currentTokenF1,
+          snapshotTokenF1,
+          tokenF1Delta: currentTokenF1 - snapshotTokenF1,
+          currentSupportHit,
+          snapshotSupportHit,
+          supportHitDelta: currentSupportHit - snapshotSupportHit,
+        }
+      })
+  }, [mergedScoringSummary, selectedSnapshot])
 
   const lowScoreRows = useMemo(
     () =>
@@ -1197,7 +1292,9 @@ export const ExperimentInsightsPanels: React.FC<ExperimentInsightsPanelsProps> =
     [mergedSelectionSummary]
   )
 
-  const hasAnyInsight = Boolean(runSummary || mergedScoringSummary || mergedSelectionSummary)
+  const hasAnyInsight = Boolean(
+    runSummary || mergedScoringSummary || mergedSelectionSummary || availableSnapshots.length
+  )
 
   if (!hasAnyInsight) {
     return loading ? (
@@ -1211,6 +1308,133 @@ export const ExperimentInsightsPanels: React.FC<ExperimentInsightsPanelsProps> =
 
   return (
     <Space direction="vertical" size={16} style={{ width: '100%' }}>
+      {availableSnapshots.length ? (
+        <Card
+          title="结果版本对比"
+          extra={
+            <Select
+              style={{ minWidth: 360 }}
+              value={effectiveSnapshotId}
+              onChange={value => setSelectedSnapshotId(value)}
+              options={availableSnapshots.map(snapshot => ({
+                label: getSnapshotDisplayLabel(snapshot),
+                value: snapshot.snapshot_id,
+              }))}
+            />
+          }
+        >
+          {selectedSnapshot ? (
+            <Space direction="vertical" size={16} style={{ width: '100%' }}>
+              <Row gutter={[16, 16]}>
+                <Col xs={24} xl={12}>
+                  <Card size="small" title="当前结果">
+                    <Descriptions bordered size="small" column={1}>
+                      <Descriptions.Item label="答案生成模型">
+                        {getProfileModelLabel(mergedCurrentStageProfiles['06_answer_generation'])}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="评分评测模型">
+                        {getProfileModelLabel(mergedCurrentStageProfiles['07_scoring_evaluation'])}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="评分 Prompt">
+                        {getProfilePromptLabel(mergedCurrentStageProfiles['07_scoring_evaluation'])}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="最佳模式">
+                        {mergedScoringSummary?.best_mode || '-'}
+                      </Descriptions.Item>
+                    </Descriptions>
+                  </Card>
+                </Col>
+                <Col xs={24} xl={12}>
+                  <Card size="small" title="历史快照">
+                    <Descriptions bordered size="small" column={1}>
+                      <Descriptions.Item label="归档时间">
+                        {selectedSnapshot.created_at || '-'}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="答案生成模型">
+                        {getProfileModelLabel(selectedSnapshot.answer_generation_profile)}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="评分评测模型">
+                        {getProfileModelLabel(selectedSnapshot.scoring_evaluation_profile)}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="评分 Prompt">
+                        {getProfilePromptLabel(selectedSnapshot.scoring_evaluation_profile)}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="最佳模式">
+                        {selectedSnapshot.scoring_summary?.best_mode || '-'}
+                      </Descriptions.Item>
+                    </Descriptions>
+                  </Card>
+                </Col>
+              </Row>
+
+              {snapshotComparisonRows.length ? (
+                <Table
+                  size="small"
+                  pagination={false}
+                  rowKey="key"
+                  dataSource={snapshotComparisonRows}
+                  columns={[
+                    {
+                      title: '模式',
+                      dataIndex: 'mode',
+                    },
+                    {
+                      title: '当前评分',
+                      dataIndex: 'currentAverageScore',
+                      render: value => formatNumber(value),
+                    },
+                    {
+                      title: '历史评分',
+                      dataIndex: 'snapshotAverageScore',
+                      render: value => formatNumber(value),
+                    },
+                    {
+                      title: '评分差值',
+                      dataIndex: 'averageScoreDelta',
+                      render: value => (
+                        <Text type={Number(value) >= 0 ? 'success' : 'danger'}>
+                          {Number(value) >= 0 ? '+' : ''}
+                          {formatNumber(value)}
+                        </Text>
+                      ),
+                    },
+                    {
+                      title: '当前 F1',
+                      dataIndex: 'currentTokenF1',
+                      render: value => formatNumber(value),
+                    },
+                    {
+                      title: '历史 F1',
+                      dataIndex: 'snapshotTokenF1',
+                      render: value => formatNumber(value),
+                    },
+                    {
+                      title: '当前最小支持命中',
+                      dataIndex: 'currentSupportHit',
+                      render: value => `${formatNumber(value)}%`,
+                    },
+                    {
+                      title: '历史最小支持命中',
+                      dataIndex: 'snapshotSupportHit',
+                      render: value => `${formatNumber(value)}%`,
+                    },
+                  ]}
+                />
+              ) : (
+                <Alert
+                  type="info"
+                  showIcon
+                  message="该历史快照暂无可对比的评分汇总"
+                  description="通常说明该次归档发生在评分阶段之前，或者当时尚未生成评分摘要。"
+                />
+              )}
+            </Space>
+          ) : (
+            <Empty description="暂无可对比的历史快照" />
+          )}
+        </Card>
+      ) : null}
+
       {runSummary ? (
         <Card
           title="运行汇总"

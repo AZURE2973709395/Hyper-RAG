@@ -766,6 +766,8 @@ class ExperimentRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("minimal_support_set_hit_rate", scoring_summary["automatic_metrics"]["by_mode"]["hyper"])
         self.assertIn("key_evidence_mrr", scoring_summary["automatic_metrics"]["by_mode"]["hyper"])
         self.assertIn("key_evidence_ndcg_at_5", scoring_summary["automatic_metrics"]["by_mode"]["hyper"])
+        self.assertIn("key_evidence_recall_at_2", scoring_summary["automatic_metrics"]["by_mode"]["hyper"])
+        self.assertIn("key_evidence_recall_at_5", scoring_summary["automatic_metrics"]["by_mode"]["hyper"])
         self.assertIn("low_score_cases", scoring_summary)
         self.assertTrue(scoring_summary["low_score_cases"])
         self.assertIn("avg_context_redundancy_ratio", scoring_summary["response_stats"]["naive"])
@@ -791,6 +793,8 @@ class ExperimentRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(minimal_support_metrics["minimal_support_set_hit_rate"], 100.0)
         self.assertEqual(ranking_metrics["key_evidence_mrr"], 100.0)
         self.assertEqual(ranking_metrics["key_evidence_ndcg_at_5"], 100.0)
+        self.assertEqual(ranking_metrics["key_evidence_recall_at_2"], 100.0)
+        self.assertEqual(ranking_metrics["key_evidence_recall_at_5"], 100.0)
 
     async def test_key_evidence_ranking_metrics_drop_when_support_is_late(self):
         result = {
@@ -808,6 +812,26 @@ class ExperimentRunnerTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(ranking_metrics["key_evidence_mrr"], 50.0)
         self.assertAlmostEqual(ranking_metrics["key_evidence_ndcg_at_5"], 63.09, places=2)
+        self.assertEqual(ranking_metrics["key_evidence_recall_at_2"], 100.0)
+        self.assertEqual(ranking_metrics["key_evidence_recall_at_5"], 100.0)
+
+    async def test_key_evidence_recall_at_k_drops_when_support_falls_outside_top_k(self):
+        result = {
+            "response": "California law",
+            "entities": [],
+            "hyperedges": [],
+            "text_units": [
+                {"content": "This sentence is unrelated to the governing law."},
+                {"content": "Another unrelated sentence."},
+                {"content": "This agreement shall be governed by the laws of California."},
+            ],
+        }
+        reference = "This agreement shall be governed by the laws of California."
+
+        ranking_metrics = experiment_runner_module._key_evidence_ranking_metrics(result, reference)
+
+        self.assertEqual(ranking_metrics["key_evidence_recall_at_2"], 0.0)
+        self.assertEqual(ranking_metrics["key_evidence_recall_at_5"], 100.0)
 
     async def test_rerun_from_stage_keeps_working_dir_for_late_stages(self):
         dataset = self.create_dataset_with_items(
@@ -868,6 +892,7 @@ class ExperimentRunnerTest(unittest.IsolatedAsyncioTestCase):
         scoring_stage = self.store.get_stage(run["run_id"], "07_scoring_evaluation")
         selection_stage = self.store.get_stage(run["run_id"], "08_selection_evaluation")
         result_stage = self.store.get_stage(run["run_id"], "09_result_summary")
+        result_snapshots = rerun_state.get("result_snapshots") or []
 
         self.assertEqual(rerun_state["status"], "WAITING_APPROVAL")
         self.assertEqual(rerun_state["current_stage"], "08_selection_evaluation")
@@ -880,12 +905,122 @@ class ExperimentRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(scoring_summary_path.exists())
         self.assertFalse(selection_summary_path.exists())
         self.assertFalse(result_summary_path.exists())
+        self.assertEqual(len(result_snapshots), 1)
+        self.assertEqual(result_snapshots[0]["archived_from_stage"], "07_scoring_evaluation")
+        self.assertTrue(result_snapshots[0]["artifact_count"] >= 2)
+        self.assertIn("07_scoring_evaluation", rerun_state.get("result_stage_profiles", {}))
+        self.assertNotIn("08_selection_evaluation", rerun_state.get("result_stage_profiles", {}))
         self.assertTrue(
             any(
                 log.get("extra", {}).get("clear_working_dir") is False
                 for log in rerun_state["logs"]
                 if log.get("stage_id") == "07_scoring_evaluation"
             )
+        )
+
+    async def test_rerun_from_answer_stage_preserves_previous_result_snapshot_for_comparison(self):
+        dataset = self.create_dataset_with_items(
+            "rerun-answer-stage-snapshot",
+            [
+                {
+                    "_id": "sample-1",
+                    "input": "What law governs the agreement?",
+                    "context": "This agreement is governed by California law.",
+                    "answers": ["California law"],
+                    "label": "legal",
+                },
+                {
+                    "_id": "sample-2",
+                    "input": "Who approves the merger?",
+                    "context": "The board of directors approves the merger.",
+                    "answers": ["The board of directors"],
+                    "label": "legal",
+                },
+            ],
+        )
+        run = self.store.create_run(
+            dataset["dataset_id"],
+            "paper_reproduce",
+            "rerun-answer-stage-snapshot-run",
+            {
+                "auto_continue": True,
+                "answer_modes": ["hyper", "naive"],
+            },
+        )
+
+        self.runner.update_stage_configuration(
+            run["run_id"],
+            "06_answer_generation",
+            {"model": {"model_name": "qwen-long"}},
+        )
+        self.runner.update_stage_configuration(
+            run["run_id"],
+            "07_scoring_evaluation",
+            {"model": {"model_name": "qwen-long"}},
+        )
+
+        await self.runner.start_run(run["run_id"], mode="auto")
+        await self.wait_for_run(run["run_id"])
+
+        finished_run = self.runner.get_run_detail(run["run_id"])
+        self.assertEqual(
+            finished_run["result_stage_profiles"]["06_answer_generation"]["model"]["model_name"],
+            "qwen-long",
+        )
+        self.assertEqual(
+            finished_run["result_stage_profiles"]["07_scoring_evaluation"]["model"]["model_name"],
+            "qwen-long",
+        )
+
+        rerun_ready = self.runner.update_stage_configuration(
+            run["run_id"],
+            "06_answer_generation",
+            {"model": {"model_name": "qwen-flash"}},
+        )
+        stage_map = {stage["stage_id"]: stage for stage in rerun_ready["stages"]}
+        self.assertTrue(stage_map["06_answer_generation"]["config_editable"])
+        self.assertEqual(stage_map["06_answer_generation"]["config_edit_scope"], "limited")
+
+        await self.runner.rerun_from_stage(run["run_id"], "06_answer_generation", mode="continue_all")
+        await self.wait_for_run(run["run_id"])
+        while True:
+            current_state = self.store.get_run(run["run_id"])
+            if current_state["status"] not in {"WAITING_APPROVAL", "PAUSED"}:
+                break
+            await self.runner.continue_all(run["run_id"])
+            await self.wait_for_run(run["run_id"])
+
+        rerun_state = self.runner.get_run_detail(run["run_id"])
+        result_snapshots = rerun_state.get("result_snapshots") or []
+
+        self.assertEqual(rerun_state["status"], "SUCCESS")
+        self.assertEqual(len(result_snapshots), 1)
+        self.assertEqual(result_snapshots[0]["archived_from_stage"], "06_answer_generation")
+        self.assertEqual(
+            result_snapshots[0]["answer_generation_profile"]["model"]["model_name"],
+            "qwen-long",
+        )
+        self.assertEqual(
+            result_snapshots[0]["scoring_evaluation_profile"]["model"]["model_name"],
+            "qwen-long",
+        )
+        self.assertEqual(
+            rerun_state["result_stage_profiles"]["06_answer_generation"]["model"]["model_name"],
+            "qwen-flash",
+        )
+        self.assertEqual(
+            rerun_state["result_stage_profiles"]["07_scoring_evaluation"]["model"]["model_name"],
+            "qwen-long",
+        )
+        self.assertTrue(
+            any(
+                artifact.get("snapshot_artifact_id", "").endswith("07_scoring_summary.json")
+                for artifact in result_snapshots[0]["artifacts"]
+            )
+        )
+        self.assertEqual(
+            (result_snapshots[0].get("scoring_summary") or {}).get("best_mode"),
+            "hyper",
         )
 
 

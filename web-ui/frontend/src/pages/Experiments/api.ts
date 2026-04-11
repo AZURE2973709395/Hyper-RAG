@@ -212,6 +212,40 @@ export type ExperimentRunArtifact = {
   size_bytes: number
 }
 
+export type ExperimentResultStageProfile = {
+  stage_id: string
+  stage_name?: string
+  captured_at?: string
+  profile_source?: string
+  params?: Record<string, unknown>
+  model?: ExperimentModelConfig
+  embedding?: ExperimentEmbeddingConfig
+  query?: ExperimentStageQueryConfig
+  prompt_template?: string
+  answer_modes?: string[]
+}
+
+export type ExperimentResultSnapshot = {
+  snapshot_id: string
+  created_at: string
+  archived_from_stage: string
+  reason?: string
+  artifact_count?: number
+  artifacts?: Array<{
+    stage_id: string
+    artifact_id: string
+    snapshot_artifact_id: string
+    size_bytes?: number
+  }>
+  stage_profiles?: Record<string, ExperimentResultStageProfile>
+  answer_generation_profile?: ExperimentResultStageProfile | null
+  scoring_evaluation_profile?: ExperimentResultStageProfile | null
+  selection_evaluation_profile?: ExperimentResultStageProfile | null
+  scoring_summary?: ExperimentScoringSummary | null
+  selection_summary?: ExperimentSelectionSummary | null
+  run_summary?: ExperimentRunSummary | null
+}
+
 export type ExperimentRun = {
   run_id: string
   dataset_id: string
@@ -231,6 +265,8 @@ export type ExperimentRun = {
   config_snapshot: Record<string, unknown>
   resolved_runtime_settings?: ExperimentRuntimeSettings
   resolved_stage_configs?: Record<string, ExperimentStageConfig>
+  result_stage_profiles?: Record<string, ExperimentResultStageProfile>
+  result_snapshots?: ExperimentResultSnapshot[]
   summary: {
     total_stages: number
     completed_stages: number
@@ -384,6 +420,7 @@ export type ExperimentRunSummary = {
     completed_stage_count?: number
     failed_stage_count?: number
   }
+  result_stage_profiles?: Record<string, ExperimentResultStageProfile>
   scoring_summary?: ExperimentScoringSummary
   selection_summary?: ExperimentSelectionSummary
 }

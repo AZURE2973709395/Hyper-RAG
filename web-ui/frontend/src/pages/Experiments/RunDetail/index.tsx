@@ -589,7 +589,7 @@ const RunDetailPage: React.FC = () => {
     Modal.confirm({
       title: `从“${stage.stage_name}”开始重跑`,
       content:
-        '系统会清空当前阶段及其后续阶段的工件、进度与结果，然后从该阶段重新执行。前置阶段产物会尽量保留。',
+        '系统会清空当前阶段及其后续阶段的当前结果并重新执行；若这些阶段已有回答或评测结果，重跑前会自动归档成历史快照，便于和新结果对比。',
       okText: '确认重跑',
       okButtonProps: { danger: true },
       cancelText: '取消',
@@ -1587,6 +1587,8 @@ const RunDetailPage: React.FC = () => {
                 scoringSummary={scoringSummary}
                 selectionSummary={selectionSummary}
                 runSummary={runSummary}
+                resultSnapshots={run.result_snapshots}
+                currentStageProfiles={run.result_stage_profiles}
               />
             )
           },
